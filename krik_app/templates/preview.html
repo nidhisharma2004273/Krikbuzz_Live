@@ -1,0 +1,65 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Krikbuzz Live</title>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{% static 'css/app.css' %}">
+</head>
+<body>
+<aside class="side">
+  <strong class="brand">🏏 Krikbuzz <em>Live</em></strong>
+  <nav aria-label="Main">
+    <a href="#match">📡 <span>Match</span></a>
+    <a href="#predict">🎯 <span>Predict</span></a>
+    <a href="#chat">💬 <span>Fan chat</span></a>
+    <a href="#ask">✨ <span>Ask AI</span></a>
+    <a href="#account">👤 <span>Account</span></a>
+  </nav>
+  <button id="simulate" class="btn" hidden>Simulate (admin)</button>
+</aside>
+<main>
+  <header class="top"><h1 id="title">Match centre</h1><span id="conn" role="status">Connecting…</span></header>
+  <p id="error" role="alert" hidden></p>
+  
+<section data-view="match">
+  <div class="hero" aria-live="polite">
+    <div><p id="teams">Demo match</p><div id="score">0/0</div><p id="meta">Waiting for the first ball</p></div>
+    <div class="balls" id="balls" aria-label="This over"></div>
+  </div>
+  <div class="card"><h2>Ball by ball</h2><ol id="feed" class="list"><li class="empty">Loading balls…</li></ol></div>
+</section>
+<section data-view="predict" class="cols" hidden>
+  <div class="card"><h2 id="predTitle">Predict the next over</h2>
+    <p class="muted">Pick the run bucket before the over starts. One pick per over.</p>
+    <div class="picks" id="picks"><button data-b="0-5">0–5</button><button data-b="6-10">6–10</button><button data-b="11+">11+</button></div>
+    <p id="predMsg" role="status"></p></div>
+  <div class="card"><h2>Leaderboard</h2><ol id="board" class="list"><li class="empty">No scores yet</li></ol></div>
+</section>
+<section data-view="chat" class="card" hidden>
+  <h2>Fan chat</h2><ul id="messages" class="list" aria-live="polite"><li class="empty">Be the first to say something</li></ul>
+  <form id="chatForm"><input name="text" aria-label="Message" placeholder="Cheer for your team" maxlength="200" required><button class="btn">Send</button></form>
+  <p id="chatMsg" role="status"></p>
+</section>
+<section data-view="ask" class="card" hidden>
+  <h2>Ask the match</h2><p class="muted">Try “Who is the top scorer?”</p>
+  <form id="askForm"><input name="question" aria-label="Question" placeholder="Your question" required><button class="btn">Ask</button></form>
+  <p id="answer" role="status"></p>
+</section>
+<section data-view="account" class="card narrow" hidden>
+  <h2>Log in or sign up</h2><p id="who" class="muted">You are not logged in.</p>
+  <form id="authForm" class="stack">
+    <label>Name (sign up only)<input name="name" autocomplete="name"></label>
+    <label>Email<input name="email" type="email" autocomplete="email" required></label>
+    <label>Password<input name="password" type="password" minlength="6" required></label>
+    <button class="btn" value="login">Log in</button><button class="btn ghost" value="signup">Sign up</button>
+    <button class="btn ghost" type="button" id="logout">Log out</button>
+  </form>
+</section>
+
+</main>
+<script src="{% static 'js/app.js' %}"></script>
+</body>
+</html>

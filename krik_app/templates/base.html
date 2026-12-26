@@ -1,0 +1,36 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Krikbuzz Live{% endblock %}</title>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{% static 'css/app.css' %}">
+</head>
+<body>
+{% include "partials/sidebar.html" %}
+<main>
+  <header class="top">
+    <h1 id="title">Match centre</h1>
+    <div class="top-right" style="display: flex; align-items: center; gap: 12px;">
+      <span id="conn" role="status">Connecting…</span>
+      {% if request.user.is_authenticated %}
+        <div class="user-header" style="display: flex; align-items: center; gap: 8px;">
+          {% if request.user.profile.profile_image %}
+            <img src="{{ request.user.profile.profile_image.url }}" alt="{{ request.user.username }}" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover;">
+          {% endif %}
+          <span>{{ request.user.username }}</span>
+          <a href="{% url 'logout' %}">Log out</a>
+        </div>
+      {% else %}
+        <a href="{% url 'login' %}">Log in</a>
+      {% endif %}
+    </div>
+  </header>
+  <p id="error" role="alert" hidden></p>
+  {% block content %}{% endblock %}
+</main>
+<script src="{% static 'js/app.js' %}"></script>
+</body>
+</html>
