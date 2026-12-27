@@ -157,7 +157,7 @@ export default function App() {
         const res = await getHighlightlyMatches({
           date,
           timezone: 'Asia/Kolkata',
-          limit: 20,
+          limit: 50,
           offset: 0,
         });
         if (active && Array.isArray(res.matches)) {
@@ -168,7 +168,7 @@ export default function App() {
       }
     }
     loadProvider();
-    const timer = setInterval(loadProvider, 60000);
+    const timer = setInterval(loadProvider, 600000);
     return () => {
       active = false;
       clearInterval(timer);

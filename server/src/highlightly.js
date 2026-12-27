@@ -9,14 +9,15 @@ const BASE_URL = (
 
 const API_KEY = process.env.HIGHLIGHTLY_API_KEY;
 
-const CACHE_TTL = Number(process.env.HIGHLIGHTLY_CACHE_MS || 60000);
+const CACHE_TTL = Number(process.env.HIGHLIGHTLY_CACHE_MS || 300000);
 const cache = new Map();
 
-function getCached(key) {
+function getCached(key, { allowStale = false } = {}) {
   const item = cache.get(key);
+  if (!item) return null;
 
-  if (!item || Date.now() - item.createdAt > CACHE_TTL) {
-    cache.delete(key);
+  if (Date.now() - item.createdAt > CACHE_TTL) {
+    if (allowStale) return item.data;
     return null;
   }
 
@@ -173,6 +174,25 @@ router.get('/matches', async (req, res) => {
     return res.json(payload);
   } catch (error) {
     console.error('Highlightly matches error:', error.message);
+
+    // Serve last good cached response if provider rate-limits (429) or temporarily fails
+    const stale = getCached(
+      `matches:${JSON.stringify({
+        date: req.query.date,
+        leagueName: req.query.leagueName,
+        leagueId: req.query.leagueId,
+        homeTeamName: req.query.homeTeamName,
+        awayTeamName: req.query.awayTeamName,
+        countryCode: req.query.countryCode,
+        timezone: req.query.timezone,
+        limit: Math.min(Math.max(Number(req.query.limit) || 50, 1), 100),
+        offset: Math.max(Number(req.query.offset) || 0, 0),
+      })}`,
+      { allowStale: true }
+    );
+    if (stale) {
+      return res.json({ ...stale, cached: true, stale: true });
+    }
 
     return res.status(
       error.status === 429 ? 429 :
