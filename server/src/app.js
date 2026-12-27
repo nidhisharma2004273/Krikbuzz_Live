@@ -479,11 +479,16 @@ function createApp(db, wsHub, simulator) {
         return res.status(400).json({ error: 'question is required' });
       }
 
-      const balls = await Ball.find({ match_id: match.id })
-        .sort({ seq: 1 })
-        .lean();
+      const [balls, cachedProvider] = await Promise.all([
+        Ball.find({ match_id: match.id }).sort({ seq: 1 }).lean(),
+        db.models.ProviderCache?.findOne({ key: /^matches:/ })
+          .sort({ updated_at: -1 })
+          .lean(),
+      ]);
       const matchState = computeMatchState(match, balls);
-      const answer = await answerMatchQuestion(question, matchState, balls);
+      const answer = await answerMatchQuestion(question, matchState, balls, {
+        providerMatches: cachedProvider?.payload?.matches || [],
+      });
 
       return res.json({ answer });
     })

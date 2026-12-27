@@ -149,8 +149,9 @@ function generateInningsSummary(innStats) {
   return { summary, highlights: highlights.slice(0, 3) };
 }
 
-async function answerMatchQuestion(question, matchState, balls) {
+async function answerMatchQuestion(question, matchState, balls, extraContext = {}) {
   const q = (question || '').trim().toLowerCase();
+  const qCompact = q.replace(/\s+/g, '');
   if (!q) {
     return 'Please ask a question about the current match.';
   }
@@ -184,6 +185,38 @@ async function answerMatchQuestion(question, matchState, balls) {
     return "I don't have that information in the stored match data. I can only answer questions about recorded scores, players, overs, wickets, boundaries, extras, and match details.";
   }
 
+  // Live / ongoing matches across stored match & provider cache
+  if (
+    q.includes('live match') ||
+    q.includes('ongoing match') ||
+    q.includes('matches going on') ||
+    q.includes('current match') ||
+    q.includes('all match') ||
+    qCompact.includes('livematch')
+  ) {
+    const parts = [];
+    if (match) {
+      const scoreText = scoreboard?.runs !== undefined
+        ? `${scoreboard.battingShort} ${scoreboard.runs}/${scoreboard.wickets} (${scoreboard.overs} ov)`
+        : match.status;
+      parts.push(`${match.title} (${match.status.toUpperCase()}): ${scoreText}`);
+    }
+    const providerLive = (extraContext.providerMatches || []).filter(
+      (m) => String(m.state?.description || '').toLowerCase() === 'in play'
+    );
+    for (const pm of providerLive.slice(0, 5)) {
+      const h = pm.homeTeam?.name || 'Home';
+      const a = pm.awayTeam?.name || 'Away';
+      const hs = pm.state?.teams?.home?.score;
+      const as = pm.state?.teams?.away?.score;
+      const scoreStr = [hs ? `${h} ${hs}` : h, as ? `${a} ${as}` : a].join(' vs ');
+      parts.push(`${scoreStr} — ${pm.state?.report || 'In play'}`);
+    }
+    if (parts.length > 0) {
+      return `Live matches currently tracked: ${parts.join(' | ')}`;
+    }
+  }
+
   if (balls.length === 0) {
     if (q.includes('venue') || q.includes('where')) {
       return `The match "${match.title}" is at ${match.venue}.`;
@@ -213,12 +246,16 @@ async function answerMatchQuestion(question, matchState, balls) {
     }
   }
 
-  // Top scorer
+  // Top scorer (check compact form too so "topscorer" doesn't fall through to "score")
   if (
     q.includes('top scorer') ||
+    qCompact.includes('topscorer') ||
     q.includes('highest scorer') ||
+    qCompact.includes('highestscorer') ||
     q.includes('most runs') ||
-    q.includes('leading run')
+    q.includes('leading run') ||
+    q.includes('best batsman') ||
+    q.includes('best batter')
   ) {
     const sorted = [...allBatsmen].sort((a, b) => b.runs - a.runs);
     const top = sorted[0];
@@ -229,8 +266,10 @@ async function answerMatchQuestion(question, matchState, balls) {
   // Best bowler / most wickets
   if (
     q.includes('best bowler') ||
+    qCompact.includes('bestbowler') ||
     q.includes('most wickets') ||
     q.includes('top bowler') ||
+    qCompact.includes('topbowler') ||
     q.includes('leading wicket')
   ) {
     const sorted = [...allBowlers].sort(
@@ -241,10 +280,19 @@ async function answerMatchQuestion(question, matchState, balls) {
     return `The leading bowler is ${best.name} with ${best.wickets} wicket(s) for ${best.runs} runs in ${best.overs} overs (Economy ${best.economy}).`;
   }
 
+  // Currently batting / bowling
+  if (q.includes('who is batting') || q.includes('striker') || q.includes('on strike')) {
+    return `${scoreboard.striker || 'Batter'} and ${scoreboard.nonStriker || 'partner'} are currently at the crease for ${scoreboard.battingTeam}.`;
+  }
+  if (q.includes('who is bowling') || q.includes('current bowler')) {
+    return `${scoreboard.bowler || 'Bowler'} is currently bowling for ${scoreboard.bowlingTeam}.`;
+  }
+
   // Score / run rate / overs / target
   if (
     q.includes('score') ||
     q.includes('run rate') ||
+    qCompact.includes('runrate') ||
     q.includes('crr') ||
     q.includes('rrr') ||
     q.includes('overs') ||
