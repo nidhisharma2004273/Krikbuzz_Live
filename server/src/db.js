@@ -1,193 +1,182 @@
-const { DatabaseSync } = require('node:sqlite');
-const fs = require('node:fs');
-const path = require('node:path');
+const mongoose = require('mongoose');
 const crypto = require('node:crypto');
+const dns = require('node:dns');
 const bcrypt = require('bcryptjs');
 
-function createDatabase(dbPath) {
-  const resolvedPath =
-    dbPath || path.join(__dirname, '..', 'data', 'krikbuzz.db');
+const DEFAULT_MONGO_URI = 'mongodb://127.0.0.1:27017/krikbuzz_live';
 
-  if (resolvedPath !== ':memory:') {
-    fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
-  }
-
-  const db = new DatabaseSync(resolvedPath);
-
-  if (resolvedPath !== ':memory:') {
-    db.exec('PRAGMA journal_mode = WAL;');
-  }
-  db.exec('PRAGMA foreign_keys = ON;');
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      email TEXT UNIQUE NOT NULL,
-      name TEXT NOT NULL,
-      password_hash TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'fan',
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS matches (
-      id TEXT PRIMARY KEY,
-      title TEXT NOT NULL,
-      series TEXT NOT NULL,
-      format TEXT NOT NULL,
-      venue TEXT NOT NULL,
-      status TEXT NOT NULL,
-      overs_limit INTEGER NOT NULL DEFAULT 20,
-      team_a_name TEXT NOT NULL,
-      team_a_short TEXT NOT NULL,
-      team_a_color TEXT NOT NULL,
-      team_b_name TEXT NOT NULL,
-      team_b_short TEXT NOT NULL,
-      team_b_color TEXT NOT NULL,
-      team_a_players TEXT NOT NULL,
-      team_b_players TEXT NOT NULL,
-      current_innings INTEGER NOT NULL DEFAULT 1,
-      target INTEGER,
-      toss_info TEXT,
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS balls (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      match_id TEXT NOT NULL,
-      seq INTEGER NOT NULL,
-      innings INTEGER NOT NULL,
-      over_num INTEGER NOT NULL,
-      ball_in_over INTEGER NOT NULL,
-      display_over TEXT NOT NULL,
-      batsman TEXT NOT NULL,
-      non_striker TEXT NOT NULL,
-      bowler TEXT NOT NULL,
-      runs_batsman INTEGER NOT NULL DEFAULT 0,
-      runs_extras INTEGER NOT NULL DEFAULT 0,
-      total_runs INTEGER NOT NULL DEFAULT 0,
-      extra_type TEXT,
-      is_legal INTEGER NOT NULL DEFAULT 1,
-      is_wicket INTEGER NOT NULL DEFAULT 0,
-      wicket_type TEXT,
-      dismissed_batsman TEXT,
-      commentary TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      UNIQUE(match_id, seq),
-      FOREIGN KEY (match_id) REFERENCES matches(id) ON DELETE CASCADE
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_balls_match_seq ON balls(match_id, seq);
-
-    CREATE TABLE IF NOT EXISTS predictions (
-      id TEXT PRIMARY KEY,
-      match_id TEXT NOT NULL,
-      user_id TEXT NOT NULL,
-      innings INTEGER NOT NULL,
-      over_num INTEGER NOT NULL,
-      bucket TEXT NOT NULL,
-      points INTEGER,
-      status TEXT NOT NULL DEFAULT 'pending',
-      created_at TEXT NOT NULL,
-      UNIQUE(match_id, user_id, innings, over_num),
-      FOREIGN KEY (match_id) REFERENCES matches(id) ON DELETE CASCADE,
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS chat_messages (
-      id TEXT PRIMARY KEY,
-      match_id TEXT NOT NULL,
-      user_id TEXT NOT NULL,
-      user_name TEXT NOT NULL,
-      user_role TEXT NOT NULL,
-      text TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      FOREIGN KEY (match_id) REFERENCES matches(id) ON DELETE CASCADE
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_chat_match_created ON chat_messages(match_id, created_at);
-
-    CREATE TABLE IF NOT EXISTS innings_summaries (
-      id TEXT PRIMARY KEY,
-      match_id TEXT NOT NULL,
-      innings INTEGER NOT NULL,
-      summary TEXT NOT NULL,
-      highlights TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      UNIQUE(match_id, innings),
-      FOREIGN KEY (match_id) REFERENCES matches(id) ON DELETE CASCADE
-    );
-  `);
-
-  addProfileColumns(db);
-  seedInitialData(db);
-  return db;
-}
-
-// Databases created before profiles existed only have the basic user columns.
-function addProfileColumns(db) {
-  const existing = db
-    .prepare('PRAGMA table_info(users)')
-    .all()
-    .map((c) => c.name);
-  for (const column of ['phone_number', 'gender', 'date_of_birth']) {
-    if (!existing.includes(column)) {
-      db.exec(`ALTER TABLE users ADD COLUMN ${column} TEXT`);
-    }
-  }
-  db.exec(
-    'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone_number)'
+function buildSchemas() {
+  const userSchema = new mongoose.Schema(
+    {
+      id: { type: String, required: true, unique: true, index: true },
+      email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+      name: { type: String, required: true },
+      password_hash: { type: String, required: true },
+      role: { type: String, required: true, default: 'fan' },
+      phone_number: { type: String, default: null },
+      gender: { type: String, default: null },
+      date_of_birth: { type: String, default: null },
+      created_at: { type: String, required: true },
+    },
+    { versionKey: false }
   );
+  userSchema.index(
+    { phone_number: 1 },
+    {
+      unique: true,
+      partialFilterExpression: { phone_number: { $type: 'string' } },
+    }
+  );
+
+  const matchSchema = new mongoose.Schema(
+    {
+      id: { type: String, required: true, unique: true, index: true },
+      title: { type: String, required: true },
+      series: { type: String, required: true },
+      format: { type: String, required: true },
+      venue: { type: String, required: true },
+      status: { type: String, required: true },
+      overs_limit: { type: Number, required: true, default: 20 },
+      team_a_name: { type: String, required: true },
+      team_a_short: { type: String, required: true },
+      team_a_color: { type: String, required: true },
+      team_b_name: { type: String, required: true },
+      team_b_short: { type: String, required: true },
+      team_b_color: { type: String, required: true },
+      team_a_players: { type: String, required: true },
+      team_b_players: { type: String, required: true },
+      current_innings: { type: Number, required: true, default: 1 },
+      target: { type: Number, default: null },
+      toss_info: { type: String, default: null },
+      created_at: { type: String, required: true },
+    },
+    { versionKey: false }
+  );
+
+  const ballSchema = new mongoose.Schema(
+    {
+      match_id: { type: String, required: true },
+      seq: { type: Number, required: true },
+      innings: { type: Number, required: true },
+      over_num: { type: Number, required: true },
+      ball_in_over: { type: Number, required: true },
+      display_over: { type: String, required: true },
+      batsman: { type: String, required: true },
+      non_striker: { type: String, required: true },
+      bowler: { type: String, required: true },
+      runs_batsman: { type: Number, required: true, default: 0 },
+      runs_extras: { type: Number, required: true, default: 0 },
+      total_runs: { type: Number, required: true, default: 0 },
+      extra_type: { type: String, default: null },
+      is_legal: { type: Number, required: true, default: 1 },
+      is_wicket: { type: Number, required: true, default: 0 },
+      wicket_type: { type: String, default: null },
+      dismissed_batsman: { type: String, default: null },
+      commentary: { type: String, required: true },
+      created_at: { type: String, required: true },
+    },
+    { versionKey: false }
+  );
+  ballSchema.index({ match_id: 1, seq: 1 }, { unique: true });
+
+  const predictionSchema = new mongoose.Schema(
+    {
+      id: { type: String, required: true, unique: true, index: true },
+      match_id: { type: String, required: true },
+      user_id: { type: String, required: true },
+      innings: { type: Number, required: true },
+      over_num: { type: Number, required: true },
+      bucket: { type: String, required: true },
+      points: { type: Number, default: null },
+      status: { type: String, required: true, default: 'pending' },
+      created_at: { type: String, required: true },
+    },
+    { versionKey: false }
+  );
+  predictionSchema.index(
+    { match_id: 1, user_id: 1, innings: 1, over_num: 1 },
+    { unique: true }
+  );
+
+  const chatMessageSchema = new mongoose.Schema(
+    {
+      id: { type: String, required: true, unique: true, index: true },
+      match_id: { type: String, required: true },
+      user_id: { type: String, required: true },
+      user_name: { type: String, required: true },
+      user_role: { type: String, required: true },
+      text: { type: String, required: true },
+      created_at: { type: String, required: true },
+    },
+    { versionKey: false }
+  );
+  chatMessageSchema.index({ match_id: 1, created_at: 1 });
+
+  const inningsSummarySchema = new mongoose.Schema(
+    {
+      id: { type: String, required: true, unique: true, index: true },
+      match_id: { type: String, required: true },
+      innings: { type: Number, required: true },
+      summary: { type: String, required: true },
+      highlights: { type: String, required: true },
+      created_at: { type: String, required: true },
+    },
+    { versionKey: false }
+  );
+  inningsSummarySchema.index({ match_id: 1, innings: 1 }, { unique: true });
+
+  return {
+    userSchema,
+    matchSchema,
+    ballSchema,
+    predictionSchema,
+    chatMessageSchema,
+    inningsSummarySchema,
+  };
 }
 
-function seedInitialData(db) {
+async function seedInitialData(models) {
+  const { User, Match } = models;
   const now = new Date().toISOString();
 
-  // Seed default admin & demo fan if no users exist
-  const userCount = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
-  if (userCount === 0) {
-    const insertUser = db.prepare(
-      'INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-    );
-    insertUser.run(
-      'user-admin-1',
-      'admin@krikbuzz.live',
-      'Match Referee (Admin)',
-      bcrypt.hashSync('admin123', 10),
-      'admin',
-      now
-    );
-    insertUser.run(
-      'user-fan-1',
-      'fan@krikbuzz.live',
-      'Aarav Sharma',
-      bcrypt.hashSync('fan123', 10),
-      'fan',
-      now
-    );
-    insertUser.run(
-      'user-fan-2',
-      'priya@krikbuzz.live',
-      'Priya Verma',
-      bcrypt.hashSync('fan123', 10),
-      'fan',
-      now
-    );
-  }
+  const seedUsers = [
+    {
+      id: 'user-admin-1',
+      email: 'admin@krikbuzz.live',
+      name: 'Match Referee (Admin)',
+      password_hash: bcrypt.hashSync('admin123', 10),
+      role: 'admin',
+      created_at: now,
+    },
+    {
+      id: 'user-fan-1',
+      email: 'fan@krikbuzz.live',
+      name: 'Aarav Sharma',
+      password_hash: bcrypt.hashSync('fan123', 10),
+      role: 'fan',
+      created_at: now,
+    },
+    {
+      id: 'user-fan-2',
+      email: 'priya@krikbuzz.live',
+      name: 'Priya Verma',
+      password_hash: bcrypt.hashSync('fan123', 10),
+      role: 'fan',
+      created_at: now,
+    },
+  ];
 
-  // Seed matches if empty
-  const matchCount = db.prepare('SELECT COUNT(*) as c FROM matches').get().c;
-  if (matchCount === 0) {
-    const insertMatch = db.prepare(`
-      INSERT INTO matches (
-        id, title, series, format, venue, status, overs_limit,
-        team_a_name, team_a_short, team_a_color,
-        team_b_name, team_b_short, team_b_color,
-        team_a_players, team_b_players,
-        current_innings, target, toss_info, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+  await User.bulkWrite(
+    seedUsers.map((u) => ({
+      updateOne: {
+        filter: { email: u.email },
+        update: { $setOnInsert: u },
+        upsert: true,
+      },
+    }))
+  );
 
-    const indPlayers = [
+  const indPlayers = [
       'Rohit Sharma',
       'Yashasvi Jaiswal',
       'Virat Kohli',
@@ -213,7 +202,6 @@ function seedInitialData(db) {
       'Josh Hazlewood',
       'Spencer Johnson',
     ];
-
     const engPlayers = [
       'Phil Salt',
       'Jos Buttler',
@@ -227,7 +215,6 @@ function seedInitialData(db) {
       'Mark Wood',
       'Reece Topley',
     ];
-
     const saPlayers = [
       'Quinton de Kock',
       'Reeza Hendricks',
@@ -242,75 +229,113 @@ function seedInitialData(db) {
       'Tabraiz Shamsi',
     ];
 
-    // 1. Always-live demo match
-    insertMatch.run(
-      'demo',
-      'India vs Australia, 3rd T20I',
-      'Border-Gavaskar T20I Series 2026',
-      'T20I',
-      'Narendra Modi Stadium, Ahmedabad',
-      'live',
-      20,
-      'India',
-      'IND',
-      '#3b82f6',
-      'Australia',
-      'AUS',
-      '#f59e0b',
-      JSON.stringify(indPlayers),
-      JSON.stringify(ausPlayers),
-      1,
-      null,
-      'India won the toss and elected to bat first',
-      now
-    );
+  const seedMatches = [
+    {
+      id: 'demo',
+      title: 'India vs Australia, 3rd T20I',
+      series: 'Border-Gavaskar T20I Series 2026',
+      format: 'T20I',
+      venue: 'Narendra Modi Stadium, Ahmedabad',
+      status: 'live',
+      overs_limit: 20,
+      team_a_name: 'India',
+      team_a_short: 'IND',
+      team_a_color: '#3b82f6',
+      team_b_name: 'Australia',
+      team_b_short: 'AUS',
+      team_b_color: '#f59e0b',
+      team_a_players: JSON.stringify(indPlayers),
+      team_b_players: JSON.stringify(ausPlayers),
+      current_innings: 1,
+      target: null,
+      toss_info: 'India won the toss and elected to bat first',
+      created_at: now,
+    },
+    {
+      id: 'ind-eng-2t20',
+      title: 'India vs England, 2nd T20I',
+      series: 'England Tour of India 2026',
+      format: 'T20I',
+      venue: 'Wankhede Stadium, Mumbai',
+      status: 'upcoming',
+      overs_limit: 20,
+      team_a_name: 'India',
+      team_a_short: 'IND',
+      team_a_color: '#3b82f6',
+      team_b_name: 'England',
+      team_b_short: 'ENG',
+      team_b_color: '#ef4444',
+      team_a_players: JSON.stringify(indPlayers),
+      team_b_players: JSON.stringify(engPlayers),
+      current_innings: 1,
+      target: null,
+      toss_info: 'Toss at 7:00 PM IST',
+      created_at: now,
+    },
+    {
+      id: 'aus-sa-1t20',
+      title: 'Australia vs South Africa, 1st T20I',
+      series: 'Tri-Nation T20I Cup 2026',
+      format: 'T20I',
+      venue: 'Melbourne Cricket Ground, Melbourne',
+      status: 'completed',
+      overs_limit: 20,
+      team_a_name: 'Australia',
+      team_a_short: 'AUS',
+      team_a_color: '#f59e0b',
+      team_b_name: 'South Africa',
+      team_b_short: 'SA',
+      team_b_color: '#10b981',
+      team_a_players: JSON.stringify(ausPlayers),
+      team_b_players: JSON.stringify(saPlayers),
+      current_innings: 2,
+      target: 175,
+      toss_info: 'Australia won by 4 wickets',
+      created_at: now,
+    },
+  ];
 
-    // 2. Second live/upcoming match for rich dashboard
-    insertMatch.run(
-      'ind-eng-2t20',
-      'India vs England, 2nd T20I',
-      'England Tour of India 2026',
-      'T20I',
-      'Wankhede Stadium, Mumbai',
-      'upcoming',
-      20,
-      'India',
-      'IND',
-      '#3b82f6',
-      'England',
-      'ENG',
-      '#ef4444',
-      JSON.stringify(indPlayers),
-      JSON.stringify(engPlayers),
-      1,
-      null,
-      'Toss at 7:00 PM IST',
-      now
-    );
+  await Match.bulkWrite(
+    seedMatches.map((m) => ({
+      updateOne: {
+        filter: { id: m.id },
+        update: { $setOnInsert: m },
+        upsert: true,
+      },
+    }))
+  );
+}
 
-    // 3. Completed match for Results / Scorecard reference
-    insertMatch.run(
-      'aus-sa-1t20',
-      'Australia vs South Africa, 1st T20I',
-      'Tri-Nation T20I Cup 2026',
-      'T20I',
-      'Melbourne Cricket Ground, Melbourne',
-      'completed',
-      20,
-      'Australia',
-      'AUS',
-      '#f59e0b',
-      'South Africa',
-      'SA',
-      '#10b981',
-      JSON.stringify(ausPlayers),
-      JSON.stringify(saPlayers),
-      2,
-      175,
-      'Australia won by 4 wickets',
-      now
-    );
+async function createDatabase(mongoUri) {
+  const uri = mongoUri || process.env.MONGODB_URI || DEFAULT_MONGO_URI;
+  if (uri.startsWith('mongodb+srv://')) {
+    // Fallback to public DNS resolvers for SRV lookups on networks/Windows where local DNS refuses SRV queries.
+    dns.setServers(['8.8.8.8', '1.1.1.1']);
   }
+  const conn = mongoose.createConnection(uri, {
+    serverSelectionTimeoutMS: 10000,
+  });
+
+  await conn.asPromise();
+
+  const schemas = buildSchemas();
+  const models = {
+    User: conn.model('User', schemas.userSchema),
+    Match: conn.model('Match', schemas.matchSchema),
+    Ball: conn.model('Ball', schemas.ballSchema),
+    Prediction: conn.model('Prediction', schemas.predictionSchema),
+    ChatMessage: conn.model('ChatMessage', schemas.chatMessageSchema),
+    InningsSummary: conn.model('InningsSummary', schemas.inningsSummarySchema),
+  };
+
+  await Promise.all(Object.values(models).map((m) => m.init()));
+  await seedInitialData(models);
+
+  return {
+    conn,
+    models,
+    close: () => conn.close(),
+  };
 }
 
 function generateId(prefix = 'id') {

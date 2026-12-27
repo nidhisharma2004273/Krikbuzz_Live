@@ -8,15 +8,18 @@ const { generateBallCommentary, generateInningsSummary } = require('./ai');
 const { generateId } = require('./db');
 
 function createSimulator(db, wsHub) {
+  const { Match, Ball, Prediction, InningsSummary } = db.models;
   const timers = new Map();
   const maxSeqByMatch = new Map();
   const pausedMatches = new Set();
+  const inFlightMatches = new Set();
 
-  function getNextSeq(matchId) {
-    const row = db
-      .prepare('SELECT COALESCE(MAX(seq), 0) as maxSeq FROM balls WHERE match_id = ?')
-      .get(matchId);
-    const dbMax = row ? row.maxSeq : 0;
+  async function getNextSeq(matchId) {
+    const latest = await Ball.findOne({ match_id: matchId })
+      .sort({ seq: -1 })
+      .select('seq')
+      .lean();
+    const dbMax = latest ? latest.seq : 0;
     const memMax = maxSeqByMatch.get(matchId) || 0;
     const next = Math.max(dbMax, memMax) + 1;
     maxSeqByMatch.set(matchId, next);
@@ -40,19 +43,28 @@ function createSimulator(db, wsHub) {
     return { runsBat: 0, extraType: null, extraRuns: 0, isWicket: true, wicketType };
   }
 
-  function emitBall(matchId, customOutcome = null) {
-    const match = db.prepare('SELECT * FROM matches WHERE id = ?').get(matchId);
+  async function emitBall(matchId, customOutcome = null) {
+    if (inFlightMatches.has(matchId)) return null;
+    inFlightMatches.add(matchId);
+    try {
+      return await emitBallInternal(matchId, customOutcome);
+    } finally {
+      inFlightMatches.delete(matchId);
+    }
+  }
+
+  async function emitBallInternal(matchId, customOutcome = null) {
+    const match = await Match.findOne({ id: matchId }).lean();
     if (!match) return null;
 
-    const allBalls = db
-      .prepare('SELECT * FROM balls WHERE match_id = ? ORDER BY seq ASC')
-      .all(matchId);
+    const allBalls = await Ball.find({ match_id: matchId })
+      .sort({ seq: 1 })
+      .lean();
 
-    // If match is completed, reset demo match cleanly while preserving monotonic seq
     if (match.status === 'completed') {
       if (matchId === 'demo') {
-        resetMatchInDb(matchId);
-        return emitBall(matchId, customOutcome);
+        await resetMatchInDb(matchId);
+        return emitBallInternal(matchId, customOutcome);
       }
       return null;
     }
@@ -61,7 +73,7 @@ function createSimulator(db, wsHub) {
     const innStats = computeInningsStats(match, allBalls, currentInnings);
 
     if (innStats.completed) {
-      handleInningsOrMatchEnd(match, innStats);
+      await handleInningsOrMatchEnd(match, innStats);
       return null;
     }
 
@@ -75,14 +87,12 @@ function createSimulator(db, wsHub) {
     const innBalls = allBalls.filter((b) => b.innings === currentInnings);
     const lastBall = innBalls[innBalls.length - 1] || null;
 
-    // Determine striker, non-striker, bowler
     const outNames = new Set(innStats.batsmen.filter((b) => b.out).map((b) => b.name));
     const availableBatters = battingPlayers.filter((p) => !outNames.has(p));
 
     let striker = innStats.strikerName || availableBatters[0] || 'Batter 1';
     let nonStriker = innStats.nonStrikerName || availableBatters[1] || 'Batter 2';
 
-    // If last ball was a wicket, bring in next batter
     if (lastBall && lastBall.is_wicket) {
       const nextBatter = availableBatters.find(
         (p) => p !== striker && p !== nonStriker
@@ -94,7 +104,6 @@ function createSimulator(db, wsHub) {
       }
     }
 
-    // Rotate strike at end of previous over or on odd runs
     const prevOverCompleted =
       lastBall && innStats.ballsInCurrentOver === 0 && lastBall.is_legal;
     if (lastBall && !lastBall.is_wicket) {
@@ -106,8 +115,8 @@ function createSimulator(db, wsHub) {
       }
     }
 
-    const overNum = innStats.currentOverNum; // 1-based
-    const bowlerPool = bowlingPlayers.slice(6); // bowlers 7-11
+    const overNum = innStats.currentOverNum;
+    const bowlerPool = bowlingPlayers.slice(6);
     const bowler =
       bowlerPool[(overNum - 1) % bowlerPool.length] || bowlingPlayers[0] || 'Bowler';
 
@@ -127,7 +136,7 @@ function createSimulator(db, wsHub) {
     const isWicket = outcome.isWicket ? 1 : 0;
     const wicketType = isWicket ? outcome.wicketType || 'caught' : null;
     const dismissedBatsman = isWicket ? striker : null;
-    const seq = getNextSeq(matchId);
+    const seq = await getNextSeq(matchId);
     const createdAt = new Date().toISOString();
 
     const draftBall = {
@@ -153,50 +162,20 @@ function createSimulator(db, wsHub) {
 
     draftBall.commentary = generateBallCommentary(draftBall);
 
-    db.prepare(`
-      INSERT INTO balls (
-        match_id, seq, innings, over_num, ball_in_over, display_over,
-        batsman, non_striker, bowler, runs_batsman, runs_extras, total_runs,
-        extra_type, is_legal, is_wicket, wicket_type, dismissed_batsman,
-        commentary, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      draftBall.match_id,
-      draftBall.seq,
-      draftBall.innings,
-      draftBall.over_num,
-      draftBall.ball_in_over,
-      draftBall.display_over,
-      draftBall.batsman,
-      draftBall.non_striker,
-      draftBall.bowler,
-      draftBall.runs_batsman,
-      draftBall.runs_extras,
-      draftBall.total_runs,
-      draftBall.extra_type,
-      draftBall.is_legal,
-      draftBall.is_wicket,
-      draftBall.wicket_type,
-      draftBall.dismissed_batsman,
-      draftBall.commentary,
-      draftBall.created_at
-    );
+    await Ball.create(draftBall);
 
-    // Recompute updated state
     const updatedBalls = [...allBalls, draftBall];
     const updatedInn = computeInningsStats(match, updatedBalls, currentInnings);
 
-    // Check if over just completed -> score predictions for this over
     if (isLegal && ballInOver === 6) {
-      scoreOverPredictions(matchId, currentInnings, overNum, updatedBalls);
+      await scoreOverPredictions(matchId, currentInnings, overNum, updatedBalls);
     }
 
-    // Check if innings or match just completed
     if (updatedInn.completed) {
-      handleInningsOrMatchEnd(match, updatedInn, updatedBalls);
+      await handleInningsOrMatchEnd(match, updatedInn);
     }
 
-    const refreshedMatch = db.prepare('SELECT * FROM matches WHERE id = ?').get(matchId);
+    const refreshedMatch = await Match.findOne({ id: matchId }).lean();
     const matchState = computeMatchState(refreshedMatch, updatedBalls);
 
     wsHub.broadcast(matchId, {
@@ -209,28 +188,34 @@ function createSimulator(db, wsHub) {
     return { ball: draftBall, matchState };
   }
 
-  function scoreOverPredictions(matchId, innings, overNum, balls) {
+  async function scoreOverPredictions(matchId, innings, overNum, balls) {
     const overBalls = balls.filter(
       (b) => b.innings === innings && b.over_num === overNum
     );
     const overRuns = overBalls.reduce((sum, b) => sum + b.total_runs, 0);
 
-    const pending = db
-      .prepare(
-        "SELECT * FROM predictions WHERE match_id = ? AND innings = ? AND over_num = ? AND status = 'pending'"
-      )
-      .all(matchId, innings, overNum);
+    const pending = await Prediction.find({
+      match_id: matchId,
+      innings,
+      over_num: overNum,
+      status: 'pending',
+    }).lean();
 
     if (pending.length === 0) return;
 
-    const updateStmt = db.prepare(
-      "UPDATE predictions SET points = ?, status = 'scored' WHERE id = ?"
+    await Prediction.bulkWrite(
+      pending.map((pred) => ({
+        updateOne: {
+          filter: { id: pred.id },
+          update: {
+            $set: {
+              points: scorePrediction(pred.bucket, overRuns),
+              status: 'scored',
+            },
+          },
+        },
+      }))
     );
-
-    for (const pred of pending) {
-      const pts = scorePrediction(pred.bucket, overRuns);
-      updateStmt.run(pts, pred.id);
-    }
 
     wsHub.broadcast(matchId, {
       type: 'prediction_scored',
@@ -240,24 +225,22 @@ function createSimulator(db, wsHub) {
     });
   }
 
-  function handleInningsOrMatchEnd(match, innStats) {
-    // Generate AI innings summary (G2)
+  async function handleInningsOrMatchEnd(match, innStats) {
     const { summary, highlights } = generateInningsSummary(innStats);
-    const existing = db
-      .prepare('SELECT id FROM innings_summaries WHERE match_id = ? AND innings = ?')
-      .get(match.id, innStats.innings);
+    const existing = await InningsSummary.findOne({
+      match_id: match.id,
+      innings: innStats.innings,
+    }).lean();
 
     if (!existing) {
-      db.prepare(
-        'INSERT INTO innings_summaries (id, match_id, innings, summary, highlights, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-      ).run(
-        generateId('sum'),
-        match.id,
-        innStats.innings,
+      await InningsSummary.create({
+        id: generateId('sum'),
+        match_id: match.id,
+        innings: innStats.innings,
         summary,
-        JSON.stringify(highlights),
-        new Date().toISOString()
-      );
+        highlights: JSON.stringify(highlights),
+        created_at: new Date().toISOString(),
+      });
 
       wsHub.broadcast(match.id, {
         type: 'innings_summary',
@@ -269,43 +252,46 @@ function createSimulator(db, wsHub) {
 
     if (innStats.innings === 1) {
       const target = innStats.runs + 1;
-      db.prepare(
-        'UPDATE matches SET current_innings = 2, target = ? WHERE id = ?'
-      ).run(target, match.id);
+      await Match.updateOne(
+        { id: match.id },
+        { $set: { current_innings: 2, target } }
+      );
     } else {
-      db.prepare("UPDATE matches SET status = 'completed' WHERE id = ?").run(
-        match.id
+      await Match.updateOne(
+        { id: match.id },
+        { $set: { status: 'completed' } }
       );
     }
   }
 
-  function resetMatchInDb(matchId) {
-    db.prepare('DELETE FROM balls WHERE match_id = ?').run(matchId);
-    db.prepare('DELETE FROM innings_summaries WHERE match_id = ?').run(matchId);
-    db.prepare('DELETE FROM predictions WHERE match_id = ?').run(matchId);
-    db.prepare(
-      "UPDATE matches SET status = 'live', current_innings = 1, target = NULL WHERE id = ?"
-    ).run(matchId);
+  async function resetMatchInDb(matchId) {
+    await Promise.all([
+      Ball.deleteMany({ match_id: matchId }),
+      InningsSummary.deleteMany({ match_id: matchId }),
+      Prediction.deleteMany({ match_id: matchId }),
+      Match.updateOne(
+        { id: matchId },
+        { $set: { status: 'live', current_innings: 1, target: null } }
+      ),
+    ]);
   }
 
-  function seedDemoInitialBalls() {
-    const existingCount = db
-      .prepare("SELECT COUNT(*) as c FROM balls WHERE match_id = 'demo'")
-      .get().c;
+  async function seedDemoInitialBalls() {
+    const existingCount = await Ball.countDocuments({ match_id: 'demo' });
     if (existingCount === 0) {
       for (let i = 0; i < 12; i++) {
-        emitBall('demo');
+        await emitBall('demo');
       }
     }
   }
 
-  function startDemoLoop(intervalMs = 2500) {
+  async function startDemoLoop(intervalMs = 2500) {
     if (timers.has('demo')) return;
-    seedDemoInitialBalls();
-    const timer = setInterval(() => {
+    await seedDemoInitialBalls();
+    const timer = setInterval(async () => {
       if (!pausedMatches.has('demo')) {
         try {
-          emitBall('demo');
+          await emitBall('demo');
         } catch (err) {
           console.error('Simulator error:', err);
         }

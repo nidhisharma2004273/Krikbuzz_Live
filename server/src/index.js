@@ -9,8 +9,8 @@ const { createApp } = require('./app');
 
 const PORT = Number(process.env.PORT || 3000);
 
-function startServer({ port = PORT, dbPath, startDemo = true } = {}) {
-  const db = createDatabase(dbPath);
+async function startServer({ port = PORT, mongoUri, startDemo = true } = {}) {
+  const db = await createDatabase(mongoUri);
   const server = http.createServer();
   const wsHub = createWsHub(server, db);
   const simulator = createSimulator(db, wsHub);
@@ -19,7 +19,7 @@ function startServer({ port = PORT, dbPath, startDemo = true } = {}) {
   server.on('request', app);
 
   if (startDemo) {
-    simulator.startDemoLoop(2500);
+    await simulator.startDemoLoop(2500);
   }
 
   return new Promise((resolve) => {
@@ -37,8 +37,8 @@ function startServer({ port = PORT, dbPath, startDemo = true } = {}) {
           new Promise((res) => {
             simulator.stopAll();
             wsHub.close();
-            server.close(() => {
-              db.close();
+            server.close(async () => {
+              await db.close();
               res();
             });
           }),
@@ -48,7 +48,10 @@ function startServer({ port = PORT, dbPath, startDemo = true } = {}) {
 }
 
 if (require.main === module) {
-  startServer();
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
 }
 
 module.exports = { startServer };

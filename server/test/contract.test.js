@@ -1,9 +1,11 @@
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const WebSocket = require('ws');
+const { MongoMemoryServer } = require('mongodb-memory-server');
 const { startServer } = require('../src/index');
 
 describe('Krikbuzz Live Contract & Feature Tests', () => {
+  let mongod;
   let ctx;
   let baseUrl;
   let wsBaseUrl;
@@ -11,13 +13,19 @@ describe('Krikbuzz Live Contract & Feature Tests', () => {
   let adminToken;
 
   before(async () => {
-    ctx = await startServer({ port: 0, dbPath: ':memory:', startDemo: false });
+    mongod = await MongoMemoryServer.create();
+    ctx = await startServer({
+      port: 0,
+      mongoUri: mongod.getUri(),
+      startDemo: false,
+    });
     baseUrl = `http://127.0.0.1:${ctx.port}`;
     wsBaseUrl = `ws://127.0.0.1:${ctx.port}`;
   });
 
   after(async () => {
     await ctx.close();
+    if (mongod) await mongod.stop();
   });
 
   it('GET /api/health returns { status: "ok" }', async () => {

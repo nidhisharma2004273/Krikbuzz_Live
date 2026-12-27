@@ -1,5 +1,3 @@
-
-
 const express = require('express');
 const cors = require('cors');
 const path = require('node:path');
@@ -18,7 +16,12 @@ const { BUCKETS, computeMatchState } = require('./cricketEngine');
 const { moderateChatMessage, answerMatchQuestion } = require('./ai');
 const highlightlyRoutes = require('./highlightly');
 
+function asyncHandler(fn) {
+  return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+}
+
 function createApp(db, wsHub, simulator) {
+  const { User, Match, Ball, Prediction, ChatMessage, InningsSummary } = db.models;
   const app = express();
   app.use(cors());
   app.use(express.json());
@@ -32,439 +35,456 @@ function createApp(db, wsHub, simulator) {
     res.json({ status: 'ok' });
   });
 
-  function isPhoneTaken(phoneNumber, exceptUserId = '') {
+  async function isPhoneTaken(phoneNumber, exceptUserId = '') {
     if (!phoneNumber) return false;
-    return Boolean(
-      db
-        .prepare('SELECT id FROM users WHERE phone_number = ? AND id != ?')
-        .get(phoneNumber, exceptUserId)
-    );
+    const found = await User.exists({
+      phone_number: phoneNumber,
+      id: { $ne: exceptUserId },
+    });
+    return Boolean(found);
   }
 
   // Auth: Signup (always assigns 'fan' role on server)
-  app.post('/api/auth/signup', (req, res) => {
-    const { email, password, name } = req.body || {};
-    if (!email || !password || !name) {
-      return res
-        .status(400)
-        .json({ error: 'email, password, and name are required' });
-    }
-    const normalizedEmail = String(email).trim().toLowerCase();
-    const { profile, error: profileError } = validateProfile(req.body);
-    const error =
-      validateEmail(normalizedEmail) || validatePassword(password) || profileError;
-    if (error) {
-      return res.status(400).json({ error });
-    }
-    const existing = db
-      .prepare('SELECT id FROM users WHERE email = ?')
-      .get(normalizedEmail);
-    if (existing) {
-      return res.status(409).json({ error: 'Email already registered' });
-    }
-    if (isPhoneTaken(profile.phone_number)) {
-      return res.status(409).json({ error: 'Phone number already registered' });
-    }
+  app.post(
+    '/api/auth/signup',
+    asyncHandler(async (req, res) => {
+      const { email, password, name } = req.body || {};
+      if (!email || !password || !name) {
+        return res
+          .status(400)
+          .json({ error: 'email, password, and name are required' });
+      }
+      const normalizedEmail = String(email).trim().toLowerCase();
+      const { profile, error: profileError } = validateProfile(req.body);
+      const error =
+        validateEmail(normalizedEmail) || validatePassword(password) || profileError;
+      if (error) {
+        return res.status(400).json({ error });
+      }
+      const existing = await User.exists({ email: normalizedEmail });
+      if (existing) {
+        return res.status(409).json({ error: 'Email already registered' });
+      }
+      if (await isPhoneTaken(profile.phone_number)) {
+        return res.status(409).json({ error: 'Phone number already registered' });
+      }
 
-    const user = {
-      id: generateId('user'),
-      email: normalizedEmail,
-      ...profile,
-      password_hash: bcrypt.hashSync(String(password), 10),
-      role: 'fan',
-      created_at: new Date().toISOString(),
-    };
+      const user = {
+        id: generateId('user'),
+        email: normalizedEmail,
+        ...profile,
+        password_hash: bcrypt.hashSync(String(password), 10),
+        role: 'fan',
+        created_at: new Date().toISOString(),
+      };
 
-    db.prepare(
-      `INSERT INTO users (id, email, name, password_hash, role, phone_number, gender, date_of_birth, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      user.id,
-      user.email,
-      user.name,
-      user.password_hash,
-      user.role,
-      user.phone_number,
-      user.gender,
-      user.date_of_birth,
-      user.created_at
-    );
+      await User.create(user);
 
-    const safeUser = sanitizeUser(user);
-    const token = signToken(safeUser);
-    return res.status(201).json({ token, user: safeUser });
-  });
+      const safeUser = sanitizeUser(user);
+      const token = signToken(safeUser);
+      return res.status(201).json({ token, user: safeUser });
+    })
+  );
 
   // Auth: Login
-  app.post('/api/auth/login', (req, res) => {
-    const { email, password } = req.body || {};
-    if (!email || !password) {
-      return res.status(400).json({ error: 'email and password are required' });
-    }
-    const normalizedEmail = String(email).trim().toLowerCase();
-    const user = db
-      .prepare('SELECT * FROM users WHERE email = ?')
-      .get(normalizedEmail);
+  app.post(
+    '/api/auth/login',
+    asyncHandler(async (req, res) => {
+      const { email, password } = req.body || {};
+      if (!email || !password) {
+        return res.status(400).json({ error: 'email and password are required' });
+      }
+      const normalizedEmail = String(email).trim().toLowerCase();
+      const user = await User.findOne({ email: normalizedEmail }).lean();
 
-    if (!user || !bcrypt.compareSync(String(password), user.password_hash)) {
-      return res.status(401).json({ error: 'Invalid email or password' });
-    }
+      if (!user || !bcrypt.compareSync(String(password), user.password_hash)) {
+        return res.status(401).json({ error: 'Invalid email or password' });
+      }
 
-    const safeUser = sanitizeUser(user);
-    const token = signToken(safeUser);
-    return res.json({ token, user: safeUser });
-  });
+      const safeUser = sanitizeUser(user);
+      const token = signToken(safeUser);
+      return res.json({ token, user: safeUser });
+    })
+  );
 
   // Auth: Current user profile
-  app.get('/api/auth/me', requireAuth, (req, res) => {
-    const user = db
-      .prepare('SELECT * FROM users WHERE id = ?')
-      .get(req.user.id);
-    if (!user) return res.status(404).json({ error: 'User not found' });
+  app.get(
+    '/api/auth/me',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const user = await User.findOne({ id: req.user.id }).lean();
+      if (!user) return res.status(404).json({ error: 'User not found' });
 
-    const stats = db
-      .prepare(
-        `SELECT COUNT(*) as totalPredictions,
-                COALESCE(SUM(points), 0) as totalPoints,
-                SUM(CASE WHEN points = 10 THEN 1 ELSE 0 END) as exactHits
-         FROM predictions WHERE user_id = ?`
-      )
-      .get(req.user.id);
+      const agg = await Prediction.aggregate([
+        { $match: { user_id: req.user.id } },
+        {
+          $group: {
+            _id: null,
+            totalPredictions: { $sum: 1 },
+            totalPoints: { $sum: { $ifNull: ['$points', 0] } },
+            exactHits: { $sum: { $cond: [{ $eq: ['$points', 10] }, 1, 0] } },
+          },
+        },
+      ]);
 
-    return res.json({ user: sanitizeUser(user), stats });
-  });
+      const stats = agg[0]
+        ? {
+            totalPredictions: agg[0].totalPredictions,
+            totalPoints: agg[0].totalPoints,
+            exactHits: agg[0].exactHits,
+          }
+        : { totalPredictions: 0, totalPoints: 0, exactHits: 0 };
+
+      return res.json({ user: sanitizeUser(user), stats });
+    })
+  );
 
   // Auth: Update own profile. Email and role cannot be changed here.
-  app.patch('/api/auth/me', requireAuth, (req, res) => {
-    const user = db
-      .prepare('SELECT * FROM users WHERE id = ?')
-      .get(req.user.id);
-    if (!user) return res.status(404).json({ error: 'User not found' });
+  app.patch(
+    '/api/auth/me',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const user = await User.findOne({ id: req.user.id }).lean();
+      if (!user) return res.status(404).json({ error: 'User not found' });
 
-    const { profile, error } = validateProfile({ ...user, ...req.body });
-    if (error) return res.status(400).json({ error });
-    if (isPhoneTaken(profile.phone_number, user.id)) {
-      return res.status(409).json({ error: 'Phone number already registered' });
-    }
+      const { profile, error } = validateProfile({ ...user, ...req.body });
+      if (error) return res.status(400).json({ error });
+      if (await isPhoneTaken(profile.phone_number, user.id)) {
+        return res.status(409).json({ error: 'Phone number already registered' });
+      }
 
-    db.prepare(
-      'UPDATE users SET name = ?, phone_number = ?, gender = ?, date_of_birth = ? WHERE id = ?'
-    ).run(
-      profile.name,
-      profile.phone_number,
-      profile.gender,
-      profile.date_of_birth,
-      user.id
-    );
+      await User.updateOne(
+        { id: user.id },
+        {
+          $set: {
+            name: profile.name,
+            phone_number: profile.phone_number,
+            gender: profile.gender,
+            date_of_birth: profile.date_of_birth,
+          },
+        }
+      );
 
-    // The token carries the display name used in chat, so issue a fresh one.
-    const safeUser = sanitizeUser({ ...user, ...profile });
-    return res.json({ token: signToken(safeUser), user: safeUser });
-  });
+      // The token carries the display name used in chat, so issue a fresh one.
+      const safeUser = sanitizeUser({ ...user, ...profile });
+      return res.json({ token: signToken(safeUser), user: safeUser });
+    })
+  );
 
   // Matches list
-  app.get('/api/matches', (req, res) => {
-    const matches = db.prepare('SELECT * FROM matches').all();
-    const enriched = matches.map((m) => {
-      const balls = db
-        .prepare('SELECT * FROM balls WHERE match_id = ? ORDER BY seq ASC')
-        .all(m.id);
-      const state = computeMatchState(m, balls);
-      return {
-        ...state.match,
-        scoreboard: state.scoreboard,
-        lastSeq: state.lastSeq,
-      };
-    });
-    res.json({ matches: enriched });
-  });
+  app.get(
+    '/api/matches',
+    asyncHandler(async (req, res) => {
+      const matches = await Match.find({}).lean();
+      const enriched = await Promise.all(
+        matches.map(async (m) => {
+          const balls = await Ball.find({ match_id: m.id })
+            .sort({ seq: 1 })
+            .lean();
+          const state = computeMatchState(m, balls);
+          return {
+            ...state.match,
+            scoreboard: state.scoreboard,
+            lastSeq: state.lastSeq,
+          };
+        })
+      );
+      res.json({ matches: enriched });
+    })
+  );
 
   // Single match full state
-  app.get('/api/matches/:id', (req, res) => {
-    const match = db
-      .prepare('SELECT * FROM matches WHERE id = ?')
-      .get(req.params.id);
-    if (!match) {
-      return res.status(404).json({ error: 'Match not found' });
-    }
-    const balls = db
-      .prepare('SELECT * FROM balls WHERE match_id = ? ORDER BY seq ASC')
-      .all(match.id);
-    const state = computeMatchState(match, balls);
-    const summaries = db
-      .prepare(
-        'SELECT innings, summary, highlights, created_at FROM innings_summaries WHERE match_id = ? ORDER BY innings ASC'
-      )
-      .all(match.id)
-      .map((s) => ({
+  app.get(
+    '/api/matches/:id',
+    asyncHandler(async (req, res) => {
+      const match = await Match.findOne({ id: req.params.id }).lean();
+      if (!match) {
+        return res.status(404).json({ error: 'Match not found' });
+      }
+      const [balls, summaries] = await Promise.all([
+        Ball.find({ match_id: match.id }).sort({ seq: 1 }).lean(),
+        InningsSummary.find({ match_id: match.id })
+          .sort({ innings: 1 })
+          .select('innings summary highlights created_at -_id')
+          .lean(),
+      ]);
+      const state = computeMatchState(match, balls);
+      const parsedSummaries = summaries.map((s) => ({
         ...s,
         highlights: JSON.parse(s.highlights),
       }));
 
-    return res.json({
-      ...state,
-      inningsSummaries: summaries,
-      simulatorPaused: simulator ? simulator.isPaused(match.id) : false,
-    });
-  });
+      return res.json({
+        ...state,
+        inningsSummaries: parsedSummaries,
+        simulatorPaused: simulator ? simulator.isPaused(match.id) : false,
+      });
+    })
+  );
 
   // Balls replay endpoint: GET /api/matches/:id/balls?since=<seq>
-  app.get('/api/matches/:id/balls', (req, res) => {
-    const match = db
-      .prepare('SELECT id FROM matches WHERE id = ?')
-      .get(req.params.id);
-    if (!match) {
-      return res.status(404).json({ error: 'Match not found' });
-    }
-    const since = Number(req.query.since ?? 0);
-    const safeSince = Number.isFinite(since) ? since : 0;
-    const balls = db
-      .prepare(
-        'SELECT * FROM balls WHERE match_id = ? AND seq > ? ORDER BY seq ASC'
-      )
-      .all(match.id, safeSince);
+  app.get(
+    '/api/matches/:id/balls',
+    asyncHandler(async (req, res) => {
+      const exists = await Match.exists({ id: req.params.id });
+      if (!exists) {
+        return res.status(404).json({ error: 'Match not found' });
+      }
+      const since = Number(req.query.since ?? 0);
+      const safeSince = Number.isFinite(since) ? since : 0;
+      const balls = await Ball.find({
+        match_id: req.params.id,
+        seq: { $gt: safeSince },
+      })
+        .sort({ seq: 1 })
+        .lean();
 
-    return res.json({ balls });
-  });
+      return res.json({ balls });
+    })
+  );
 
   // Predictions: POST /api/matches/:id/predictions
-  app.post('/api/matches/:id/predictions', requireAuth, (req, res) => {
-    const match = db
-      .prepare('SELECT * FROM matches WHERE id = ?')
-      .get(req.params.id);
-    if (!match) {
-      return res.status(404).json({ error: 'Match not found' });
-    }
+  app.post(
+    '/api/matches/:id/predictions',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const match = await Match.findOne({ id: req.params.id }).lean();
+      if (!match) {
+        return res.status(404).json({ error: 'Match not found' });
+      }
 
-    const { innings, over, bucket } = req.body || {};
-    const innNum = Number(innings);
-    const overNum = Number(over);
+      const { innings, over, bucket } = req.body || {};
+      const innNum = Number(innings);
+      const overNum = Number(over);
 
-    if (![1, 2].includes(innNum)) {
-      return res.status(400).json({ error: 'innings must be 1 or 2' });
-    }
-    if (
-      !Number.isInteger(overNum) ||
-      overNum < 1 ||
-      overNum > match.overs_limit
-    ) {
-      return res.status(400).json({
-        error: `over must be an integer between 1 and ${match.overs_limit}`,
-      });
-    }
-    if (!BUCKETS.includes(bucket)) {
-      return res
-        .status(400)
-        .json({ error: 'bucket must be one of 0-5, 6-10, 11+' });
-    }
-
-    if (match.status === 'completed') {
-      return res.status(400).json({ error: 'Match is already completed' });
-    }
-
-    // Lock check: an over is locked once it has started (any ball bowled in it or past it)
-    if (innNum < match.current_innings) {
-      return res
-        .status(400)
-        .json({ error: 'Predictions for past innings are locked' });
-    }
-    if (innNum === match.current_innings) {
-      const startedOrCompleted = db
-        .prepare(
-          'SELECT COUNT(*) as c FROM balls WHERE match_id = ? AND innings = ? AND over_num >= ?'
-        )
-        .get(match.id, innNum, overNum).c;
-
-      if (startedOrCompleted > 0) {
+      if (![1, 2].includes(innNum)) {
+        return res.status(400).json({ error: 'innings must be 1 or 2' });
+      }
+      if (
+        !Number.isInteger(overNum) ||
+        overNum < 1 ||
+        overNum > match.overs_limit
+      ) {
         return res.status(400).json({
-          error: `Predictions for over ${overNum} are locked because the over has already started`,
+          error: `over must be an integer between 1 and ${match.overs_limit}`,
         });
       }
-    }
+      if (!BUCKETS.includes(bucket)) {
+        return res
+          .status(400)
+          .json({ error: 'bucket must be one of 0-5, 6-10, 11+' });
+      }
 
-    // One prediction per fan per over
-    const existing = db
-      .prepare(
-        'SELECT id FROM predictions WHERE match_id = ? AND user_id = ? AND innings = ? AND over_num = ?'
-      )
-      .get(match.id, req.user.id, innNum, overNum);
-    if (existing) {
-      return res.status(409).json({
-        error: 'You have already placed a prediction for this over',
+      if (match.status === 'completed') {
+        return res.status(400).json({ error: 'Match is already completed' });
+      }
+
+      // Lock check: an over is locked once it has started (any ball bowled in it or past it)
+      if (innNum < match.current_innings) {
+        return res
+          .status(400)
+          .json({ error: 'Predictions for past innings are locked' });
+      }
+      if (innNum === match.current_innings) {
+        const startedOrCompleted = await Ball.countDocuments({
+          match_id: match.id,
+          innings: innNum,
+          over_num: { $gte: overNum },
+        });
+
+        if (startedOrCompleted > 0) {
+          return res.status(400).json({
+            error: `Predictions for over ${overNum} are locked because the over has already started`,
+          });
+        }
+      }
+
+      // One prediction per fan per over
+      const existing = await Prediction.exists({
+        match_id: match.id,
+        user_id: req.user.id,
+        innings: innNum,
+        over_num: overNum,
       });
-    }
+      if (existing) {
+        return res.status(409).json({
+          error: 'You have already placed a prediction for this over',
+        });
+      }
 
-    const pred = {
-      id: generateId('pred'),
-      match_id: match.id,
-      user_id: req.user.id,
-      innings: innNum,
-      over_num: overNum,
-      bucket,
-      points: null,
-      status: 'pending',
-      created_at: new Date().toISOString(),
-    };
+      const pred = {
+        id: generateId('pred'),
+        match_id: match.id,
+        user_id: req.user.id,
+        innings: innNum,
+        over_num: overNum,
+        bucket,
+        points: null,
+        status: 'pending',
+        created_at: new Date().toISOString(),
+      };
 
-    db.prepare(
-      `INSERT INTO predictions (id, match_id, user_id, innings, over_num, bucket, points, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      pred.id,
-      pred.match_id,
-      pred.user_id,
-      pred.innings,
-      pred.over_num,
-      pred.bucket,
-      pred.points,
-      pred.status,
-      pred.created_at
-    );
+      await Prediction.create(pred);
 
-    return res.status(201).json({ prediction: pred });
-  });
+      return res.status(201).json({ prediction: pred });
+    })
+  );
 
   // User's own predictions for a match
-  app.get('/api/matches/:id/predictions', requireAuth, (req, res) => {
-    const rows = db
-      .prepare(
-        'SELECT * FROM predictions WHERE match_id = ? AND user_id = ? ORDER BY innings DESC, over_num DESC'
-      )
-      .all(req.params.id, req.user.id);
-    return res.json({ predictions: rows });
-  });
+  app.get(
+    '/api/matches/:id/predictions',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const rows = await Prediction.find({
+        match_id: req.params.id,
+        user_id: req.user.id,
+      })
+        .sort({ innings: -1, over_num: -1 })
+        .lean();
+      return res.json({ predictions: rows });
+    })
+  );
 
   // Leaderboard: GET /api/matches/:id/leaderboard
-  app.get('/api/matches/:id/leaderboard', (req, res) => {
-    const match = db
-      .prepare('SELECT id FROM matches WHERE id = ?')
-      .get(req.params.id);
-    if (!match) {
-      return res.status(404).json({ error: 'Match not found' });
-    }
+  app.get(
+    '/api/matches/:id/leaderboard',
+    asyncHandler(async (req, res) => {
+      const exists = await Match.exists({ id: req.params.id });
+      if (!exists) {
+        return res.status(404).json({ error: 'Match not found' });
+      }
 
-    const rows = db
-      .prepare(
-        `SELECT u.id as userId,
-                u.name as name,
-                u.role as role,
-                COUNT(p.id) as predictionsCount,
-                COALESCE(SUM(p.points), 0) as points,
-                SUM(CASE WHEN p.points = 10 THEN 1 ELSE 0 END) as exactHits
-         FROM predictions p
-         JOIN users u ON u.id = p.user_id
-         WHERE p.match_id = ?
-         GROUP BY u.id
-         ORDER BY points DESC, exactHits DESC, predictionsCount ASC`
-      )
-      .all(match.id);
+      const agg = await Prediction.aggregate([
+        { $match: { match_id: req.params.id } },
+        {
+          $group: {
+            _id: '$user_id',
+            predictionsCount: { $sum: 1 },
+            points: { $sum: { $ifNull: ['$points', 0] } },
+            exactHits: { $sum: { $cond: [{ $eq: ['$points', 10] }, 1, 0] } },
+          },
+        },
+        { $sort: { points: -1, exactHits: -1, predictionsCount: 1 } },
+      ]);
 
-    return res.json({ leaderboard: rows });
-  });
+      const userIds = agg.map((r) => r._id);
+      const users = await User.find({ id: { $in: userIds } })
+        .select('id name role -_id')
+        .lean();
+      const userMap = new Map(users.map((u) => [u.id, u]));
+
+      const leaderboard = agg
+        .filter((r) => userMap.has(r._id))
+        .map((r) => {
+          const u = userMap.get(r._id);
+          return {
+            userId: u.id,
+            name: u.name,
+            role: u.role,
+            predictionsCount: r.predictionsCount,
+            points: r.points,
+            exactHits: r.exactHits,
+          };
+        });
+
+      return res.json({ leaderboard });
+    })
+  );
 
   // Fan chat: GET /api/matches/:id/chat
-  app.get('/api/matches/:id/chat', (req, res) => {
-    const messages = db
-      .prepare(
-        'SELECT * FROM chat_messages WHERE match_id = ? ORDER BY created_at DESC LIMIT 60'
-      )
-      .all(req.params.id)
-      .reverse();
-    return res.json({ messages });
-  });
+  app.get(
+    '/api/matches/:id/chat',
+    asyncHandler(async (req, res) => {
+      const messages = await ChatMessage.find({ match_id: req.params.id })
+        .sort({ created_at: -1 })
+        .limit(60)
+        .lean();
+      return res.json({ messages: messages.reverse() });
+    })
+  );
 
   // Fan chat: POST /api/matches/:id/chat
-  app.post('/api/matches/:id/chat', requireAuth, (req, res) => {
-    const match = db
-      .prepare('SELECT id FROM matches WHERE id = ?')
-      .get(req.params.id);
-    if (!match) {
-      return res.status(404).json({ error: 'Match not found' });
-    }
+  app.post(
+    '/api/matches/:id/chat',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const exists = await Match.exists({ id: req.params.id });
+      if (!exists) {
+        return res.status(404).json({ error: 'Match not found' });
+      }
 
-    // Rate limit: 5 messages per 10 seconds
-    const now = Date.now();
-    const userId = req.user.id;
-    const timestamps = (chatRateBuckets.get(userId) || []).filter(
-      (ts) => now - ts < 10000
-    );
-    if (timestamps.length >= 5) {
+      // Rate limit: 5 messages per 10 seconds
+      const now = Date.now();
+      const userId = req.user.id;
+      const timestamps = (chatRateBuckets.get(userId) || []).filter(
+        (ts) => now - ts < 10000
+      );
+      if (timestamps.length >= 5) {
+        chatRateBuckets.set(userId, timestamps);
+        return res.status(429).json({
+          error: 'Rate limit exceeded: maximum 5 messages per 10 seconds',
+        });
+      }
+
+      const { text } = req.body || {};
+      const moderation = moderateChatMessage(text);
+      if (!moderation.allowed) {
+        return res.status(422).json({ error: moderation.reason });
+      }
+
+      timestamps.push(now);
       chatRateBuckets.set(userId, timestamps);
-      return res.status(429).json({
-        error: 'Rate limit exceeded: maximum 5 messages per 10 seconds',
-      });
-    }
 
-    const { text } = req.body || {};
-    const moderation = moderateChatMessage(text);
-    if (!moderation.allowed) {
-      return res.status(422).json({ error: moderation.reason });
-    }
+      const msg = {
+        id: generateId('chat'),
+        match_id: req.params.id,
+        user_id: req.user.id,
+        user_name: req.user.name,
+        user_role: req.user.role,
+        text: String(text).trim(),
+        created_at: new Date().toISOString(),
+      };
 
-    timestamps.push(now);
-    chatRateBuckets.set(userId, timestamps);
+      await ChatMessage.create(msg);
 
-    const msg = {
-      id: generateId('chat'),
-      match_id: match.id,
-      user_id: req.user.id,
-      user_name: req.user.name,
-      user_role: req.user.role,
-      text: String(text).trim(),
-      created_at: new Date().toISOString(),
-    };
+      if (wsHub) {
+        wsHub.broadcast(req.params.id, { type: 'chat', message: msg });
+      }
 
-    db.prepare(
-      `INSERT INTO chat_messages (id, match_id, user_id, user_name, user_role, text, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      msg.id,
-      msg.match_id,
-      msg.user_id,
-      msg.user_name,
-      msg.user_role,
-      msg.text,
-      msg.created_at
-    );
-
-    if (wsHub) {
-      wsHub.broadcast(match.id, { type: 'chat', message: msg });
-    }
-
-    return res.status(201).json({ message: msg });
-  });
+      return res.status(201).json({ message: msg });
+    })
+  );
 
   // Ask the match: POST /api/matches/:id/ask
-  app.post('/api/matches/:id/ask', async (req, res) => {
-    const match = db
-      .prepare('SELECT * FROM matches WHERE id = ?')
-      .get(req.params.id);
-    if (!match) {
-      return res.status(404).json({ error: 'Match not found' });
-    }
-    const { question } = req.body || {};
-    if (!question || !String(question).trim()) {
-      return res.status(400).json({ error: 'question is required' });
-    }
+  app.post(
+    '/api/matches/:id/ask',
+    asyncHandler(async (req, res) => {
+      const match = await Match.findOne({ id: req.params.id }).lean();
+      if (!match) {
+        return res.status(404).json({ error: 'Match not found' });
+      }
+      const { question } = req.body || {};
+      if (!question || !String(question).trim()) {
+        return res.status(400).json({ error: 'question is required' });
+      }
 
-    const balls = db
-      .prepare('SELECT * FROM balls WHERE match_id = ? ORDER BY seq ASC')
-      .all(match.id);
-    const matchState = computeMatchState(match, balls);
-    const answer = await answerMatchQuestion(question, matchState, balls);
+      const balls = await Ball.find({ match_id: match.id })
+        .sort({ seq: 1 })
+        .lean();
+      const matchState = computeMatchState(match, balls);
+      const answer = await answerMatchQuestion(question, matchState, balls);
 
-    return res.json({ answer });
-  });
+      return res.json({ answer });
+    })
+  );
 
   // Admin-only simulator control: POST /api/matches/:id/simulate
   app.post(
     '/api/matches/:id/simulate',
     requireAuth,
     requireAdmin,
-    (req, res) => {
-      const match = db
-        .prepare('SELECT * FROM matches WHERE id = ?')
-        .get(req.params.id);
+    asyncHandler(async (req, res) => {
+      const match = await Match.findOne({ id: req.params.id }).lean();
       if (!match) {
         return res.status(404).json({ error: 'Match not found' });
       }
@@ -482,11 +502,11 @@ function createApp(db, wsHub, simulator) {
         return res.json({ status: 'resumed', matchId: match.id });
       }
       if (action === 'reset') {
-        simulator.resetMatchInDb(match.id);
+        await simulator.resetMatchInDb(match.id);
         return res.json({ status: 'reset', matchId: match.id });
       }
 
-      const result = simulator.emitBall(match.id, outcome || null);
+      const result = await simulator.emitBall(match.id, outcome || null);
       if (!result) {
         return res.status(400).json({ error: 'Match cannot emit more balls' });
       }
@@ -495,7 +515,7 @@ function createApp(db, wsHub, simulator) {
         ball: result.ball,
         scoreboard: result.matchState.scoreboard,
       });
-    }
+    })
   );
 
   // Serve built React frontend in production if present
@@ -509,6 +529,13 @@ function createApp(db, wsHub, simulator) {
       return res.sendFile(path.join(clientDist, 'index.html'));
     });
   }
+
+  // Central error handler for async routes
+  app.use((err, req, res, next) => {
+    console.error('Unhandled API error:', err);
+    if (res.headersSent) return next(err);
+    res.status(500).json({ error: 'Internal server error' });
+  });
 
   return app;
 }

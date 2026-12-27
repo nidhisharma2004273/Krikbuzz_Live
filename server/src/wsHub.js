@@ -25,30 +25,12 @@ function createWsHub(server, db) {
     });
   });
 
-  wss.on('connection', (ws, request) => {
+  wss.on('connection', async (ws, request) => {
     const parsed = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
     const matchId = parsed.searchParams.get('matchId') || 'demo';
     const sinceParam = parsed.searchParams.get('since');
     const hasSince = sinceParam !== null && sinceParam !== '';
     const sinceSeq = hasSince ? Number(sinceParam) : null;
-
-    // Replay missed balls synchronously in order before joining live room
-    if (hasSince && Number.isFinite(sinceSeq)) {
-      const missedBalls = db
-        .prepare('SELECT * FROM balls WHERE match_id = ? AND seq > ? ORDER BY seq ASC')
-        .all(matchId, sinceSeq);
-
-      for (const ball of missedBalls) {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'ball', seq: ball.seq, ball, replay: true }));
-        }
-      }
-    }
-
-    if (!matchRooms.has(matchId)) {
-      matchRooms.set(matchId, new Set());
-    }
-    matchRooms.get(matchId).add(ws);
 
     ws.isAlive = true;
     ws.on('pong', () => {
@@ -69,6 +51,33 @@ function createWsHub(server, db) {
       const room = matchRooms.get(matchId);
       if (room) room.delete(ws);
     });
+
+    // Replay missed balls in order before joining live room
+    if (hasSince && Number.isFinite(sinceSeq)) {
+      try {
+        const missedBalls = await db.models.Ball.find({
+          match_id: matchId,
+          seq: { $gt: sinceSeq },
+        })
+          .sort({ seq: 1 })
+          .lean();
+
+        for (const ball of missedBalls) {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'ball', seq: ball.seq, ball, replay: true }));
+          }
+        }
+      } catch (err) {
+        console.error('WS replay error:', err.message);
+      }
+    }
+
+    if (ws.readyState === WebSocket.OPEN) {
+      if (!matchRooms.has(matchId)) {
+        matchRooms.set(matchId, new Set());
+      }
+      matchRooms.get(matchId).add(ws);
+    }
   });
 
   // Heartbeat every 30s to clean up stale sockets
