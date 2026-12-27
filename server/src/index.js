@@ -1,4 +1,6 @@
-require('dotenv').config();
+require('dotenv').config({
+  path: require('node:path').resolve(__dirname, '../../.env'),
+});
 const http = require('node:http');
 const { createDatabase } = require('./db');
 const { createWsHub } = require('./wsHub');

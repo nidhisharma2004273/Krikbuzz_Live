@@ -16,6 +16,9 @@ import PredictionsPanel from './components/PredictionsPanel';
 import LeaderboardPanel from './components/LeaderboardPanel';
 import FanChatPanel from './components/FanChatPanel';
 import AskMatchPanel from './components/AskMatchPanel';
+import CricketersView from './components/CricketersView';
+import HighlightlyMatches from './components/HighlightlyMatches';
+import Footer from './components/Footer';
 
 const MOBILE_NAV = [
   { id: 'home', label: 'Home', icon: LayoutDashboard },
@@ -292,7 +295,7 @@ export default function App() {
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
-      <div className="flex-1 min-w-0 flex flex-col pb-20 lg:pb-8">
+      <div className="flex-1 min-w-0 flex flex-col pb-16 lg:pb-0">
         {/* Match ticker */}
         {matches.length > 0 && (
           <div
@@ -448,8 +451,10 @@ export default function App() {
               balls={balls}
               wsStatus={wsStatus}
               auth={auth}
+              incomingChat={incomingChat}
               leaderboardKey={leaderboardKey}
               onNavigate={goTo}
+              onRequireAuth={() => goTo('login')}
               onBrowse={(filter) => {
                 setLiveFilter(filter);
                 goTo('live');
@@ -485,6 +490,10 @@ export default function App() {
                     }}
                   />
                 ))}
+              </div>
+
+              <div className="pt-4 border-t border-white/[0.06]">
+                <HighlightlyMatches />
               </div>
             </div>
           ) : page === 'match' ? (
@@ -628,6 +637,8 @@ export default function App() {
             <div className="max-w-2xl mx-auto">
               <AskMatchPanel matchId={selectedMatchId} />
             </div>
+          ) : page === 'players' ? (
+            <CricketersView />
           ) : page === 'profile' ? (
             <ProfileView
               auth={auth}
@@ -640,6 +651,17 @@ export default function App() {
             />
           ) : null}
         </main>
+
+        <Footer
+          onNavigate={(id) => {
+            setLiveFilter('');
+            goTo(id);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          wsStatus={wsStatus}
+          liveCount={liveCount}
+          matchState={matchState}
+        />
       </div>
 
       <nav

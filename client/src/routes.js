@@ -8,6 +8,7 @@ import {
   Target,
   Trophy,
   User,
+  Users,
 } from 'lucide-react';
 
 // Every page except the dashboard needs a signed-in user.
@@ -19,6 +20,7 @@ export const NAV_GROUPS = [
       { id: 'live', label: 'Live Matches', icon: Radio },
       { id: 'match', label: 'Match Centre', icon: Activity },
       { id: 'commentary', label: 'Commentary', icon: ScrollText },
+      { id: 'players', label: 'Cricketers', icon: Users },
     ],
   },
   {
@@ -36,7 +38,7 @@ export const NAV_GROUPS = [
 export const NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
 
 export function isProtected(page) {
-  return page !== 'home' && page !== 'login';
+  return page !== 'home' && page !== 'login' && page !== 'players';
 }
 
 export function pathFor(page, next) {

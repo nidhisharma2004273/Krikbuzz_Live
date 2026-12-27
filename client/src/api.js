@@ -1,4 +1,4 @@
-const API_BASE = '';
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 
 export function getStoredAuth() {
   try {
@@ -43,10 +43,11 @@ export async function apiFetch(path, options = {}) {
 }
 
 export function createMatchWebSocket({ matchId, sinceSeq, onMessage, onStatus }) {
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const host = window.location.host;
   const seqParam = sinceSeq !== null && sinceSeq !== undefined ? `&since=${sinceSeq}` : '';
-  const url = `${proto}//${host}/ws?matchId=${encodeURIComponent(matchId)}${seqParam}`;
+  const wsBase = API_BASE
+    ? API_BASE.replace(/^http/, 'ws')
+    : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
+  const url = `${wsBase}/ws?matchId=${encodeURIComponent(matchId)}${seqParam}`;
 
   const ws = new WebSocket(url);
   if (onStatus) onStatus('connecting');
@@ -73,4 +74,71 @@ export function createMatchWebSocket({ matchId, sinceSeq, onMessage, onStatus })
   };
 
   return ws;
+}
+
+// Highlightly provider APIs (proxied through our own backend)
+export async function getHighlightlyMatches(filters = {}) {
+  const params = new URLSearchParams();
+
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') {
+      params.set(key, String(value));
+    }
+  });
+
+  return apiFetch(`/api/provider/matches?${params.toString()}`);
+}
+
+export async function getHighlightlyMatchDetails(matchId) {
+  if (!matchId) {
+    throw new Error('Match ID is required');
+  }
+
+  return apiFetch(
+    `/api/provider/matches/${encodeURIComponent(matchId)}`
+  );
+}
+
+export async function getHighlightlyPlayers(filters = {}) {
+  const params = new URLSearchParams();
+
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') {
+      params.set(key, String(value));
+    }
+  });
+
+  return apiFetch(`/api/provider/players?${params.toString()}`);
+}
+
+export async function getHighlightlyPlayerDetails(playerId) {
+  if (!playerId) {
+    throw new Error('Player ID is required');
+  }
+
+  return apiFetch(
+    `/api/provider/players/${encodeURIComponent(playerId)}`
+  );
+}
+
+export async function getHighlightlyHighlights(filters = {}) {
+  const params = new URLSearchParams();
+
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') {
+      params.set(key, String(value));
+    }
+  });
+
+  return apiFetch(`/api/provider/highlights?${params.toString()}`);
+}
+
+export async function getHighlightlyGeoRestrictions(highlightId) {
+  if (!highlightId) {
+    throw new Error('Highlight ID is required');
+  }
+
+  return apiFetch(
+    `/api/provider/highlights/geo-restrictions/${encodeURIComponent(highlightId)}`
+  );
 }

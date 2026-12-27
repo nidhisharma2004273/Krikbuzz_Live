@@ -7,6 +7,8 @@ import CommentaryCard from './CommentaryCard';
 import GameProgressChart from './GameProgressChart';
 import MatchCard from './MatchCard';
 import TeamBadge from './TeamBadge';
+import HighlightlyMatches from './HighlightlyMatches';
+import FanChatPanel from './FanChatPanel';
 
 function BrowseColumn({ matches, onBrowse }) {
   const series = [...new Set(matches.map((m) => m.series))];
@@ -44,8 +46,10 @@ export default function Dashboard({
   balls,
   wsStatus,
   auth,
+  incomingChat,
   leaderboardKey,
   onNavigate,
+  onRequireAuth,
   onBrowse,
   onSelectMatch,
   onScorecard,
@@ -112,12 +116,20 @@ export default function Dashboard({
             innings2={matchState.innings2}
             match={matchState.match}
           />
+
+          <HighlightlyMatches />
         </div>
 
         <div className="min-w-0 space-y-5">
           <WinPredictionCard
             matchState={matchState}
             onOpenInsights={() => onNavigate('ask')}
+          />
+          <FanChatPanel
+            matchId={matchId}
+            auth={auth}
+            incomingChat={incomingChat}
+            onRequireAuth={onRequireAuth}
           />
           <LeaderboardPanel matchId={matchId} auth={auth} refreshKey={leaderboardKey} />
           <CommentaryCard balls={balls} matchState={matchState} wsStatus={wsStatus} />

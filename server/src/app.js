@@ -1,3 +1,5 @@
+
+
 const express = require('express');
 const cors = require('cors');
 const path = require('node:path');
@@ -14,11 +16,13 @@ const {
 const { validateEmail, validatePassword, validateProfile } = require('./profile');
 const { BUCKETS, computeMatchState } = require('./cricketEngine');
 const { moderateChatMessage, answerMatchQuestion } = require('./ai');
+const highlightlyRoutes = require('./highlightly');
 
 function createApp(db, wsHub, simulator) {
   const app = express();
   app.use(cors());
   app.use(express.json());
+  app.use('/api/provider', highlightlyRoutes);
 
   // Sliding-window rate limiter for fan chat: 5 messages per 10s per user
   const chatRateBuckets = new Map(); // userId -> number[] (timestamps)
