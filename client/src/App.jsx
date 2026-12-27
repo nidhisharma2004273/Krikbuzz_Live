@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { Activity, Bell, BellOff, LayoutDashboard, Menu, MessagesSquare, Search, Sparkles, Target, User as UserIcon, X } from 'lucide-react';
-import { apiFetch, createMatchWebSocket, getStoredAuth, setStoredAuth } from './api';
+import { apiFetch, createMatchWebSocket, getHighlightlyMatches, getStoredAuth, setStoredAuth } from './api';
 import { NAV_ITEMS, isProtected, pathFor, readRoute } from './routes';
 import Sidebar from './components/Sidebar';
 import Dashboard from './components/Dashboard';
@@ -48,6 +48,7 @@ export default function App() {
   const [scorecardOpen, setScorecardOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [incomingChat, setIncomingChat] = useState(null);
+  const [providerMatches, setProviderMatches] = useState([]);
   const [leaderboardKey, setLeaderboardKey] = useState(0);
   const [wicketAlerts, setWicketAlerts] = useState(false);
   const [wicketToast, setWicketToast] = useState(null);
@@ -144,6 +145,35 @@ export default function App() {
     loadMatches();
     loadMatchFullState(selectedMatchId);
   }, [selectedMatchId, loadMatches, loadMatchFullState]);
+
+  // Load live Highlightly matches for sidebar & browse column
+  useEffect(() => {
+    let active = true;
+    async function loadProvider() {
+      try {
+        const now = new Date();
+        const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
+        const date = local.toISOString().slice(0, 10);
+        const res = await getHighlightlyMatches({
+          date,
+          timezone: 'Asia/Kolkata',
+          limit: 20,
+          offset: 0,
+        });
+        if (active && Array.isArray(res.matches)) {
+          setProviderMatches(res.matches);
+        }
+      } catch {
+        // Provider feed is optional if quota/network is unavailable
+      }
+    }
+    loadProvider();
+    const timer = setInterval(loadProvider, 60000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
 
   // WebSocket with automatic reconnect & since=<seq> replay
   useEffect(() => {
@@ -287,6 +317,7 @@ export default function App() {
         page={page}
         liveCount={liveCount}
         signedIn={signedIn}
+        providerMatches={providerMatches}
         onNavigate={(id) => {
           setLiveFilter('');
           goTo(id);
@@ -447,6 +478,7 @@ export default function App() {
           ) : page === 'home' ? (
             <Dashboard
               matches={matches}
+              providerMatches={providerMatches}
               matchState={matchState}
               balls={balls}
               wsStatus={wsStatus}

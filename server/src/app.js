@@ -24,7 +24,7 @@ function createApp(db, wsHub, simulator) {
   const { User, Match, Ball, Prediction, ChatMessage, InningsSummary } = db.models;
   const app = express();
   app.use(cors());
-  app.use(express.json());
+  app.use(express.json({ limit: '1mb' }));
   app.use('/api/provider', highlightlyRoutes);
 
   // Sliding-window rate limiter for fan chat: 5 messages per 10s per user
@@ -161,6 +161,7 @@ function createApp(db, wsHub, simulator) {
             phone_number: profile.phone_number,
             gender: profile.gender,
             date_of_birth: profile.date_of_birth,
+            avatar_url: profile.avatar_url,
           },
         }
       );
@@ -324,7 +325,16 @@ function createApp(db, wsHub, simulator) {
         created_at: new Date().toISOString(),
       };
 
-      await Prediction.create(pred);
+      try {
+        await Prediction.create(pred);
+      } catch (err) {
+        if (err && err.code === 11000) {
+          return res.status(409).json({
+            error: 'You have already placed a prediction for this over',
+          });
+        }
+        throw err;
+      }
 
       return res.status(201).json({ prediction: pred });
     })

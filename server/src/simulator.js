@@ -206,7 +206,7 @@ function createSimulator(db, wsHub) {
     await Prediction.bulkWrite(
       pending.map((pred) => ({
         updateOne: {
-          filter: { id: pred.id },
+          filter: { id: pred.id, status: 'pending' },
           update: {
             $set: {
               points: scorePrediction(pred.bucket, overRuns),

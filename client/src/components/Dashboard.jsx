@@ -10,11 +10,26 @@ import TeamBadge from './TeamBadge';
 import HighlightlyMatches from './HighlightlyMatches';
 import FanChatPanel from './FanChatPanel';
 
-function BrowseColumn({ matches, onBrowse }) {
+function BrowseColumn({ matches, providerMatches = [], onBrowse, onOpenLive }) {
   const series = [...new Set(matches.map((m) => m.series))];
+  const liveLeagues = [
+    ...new Set(
+      providerMatches
+        .map((m) => (typeof m.league === 'string' ? m.league : m.league?.name))
+        .filter(Boolean)
+    ),
+  ].slice(0, 5);
   const teams = [
     ...new Map(matches.flatMap((m) => [m.teamA, m.teamB]).map((t) => [t.short, t])).values(),
   ];
+  const liveTeams = [
+    ...new Set(
+      providerMatches
+        .flatMap((m) => [m.homeTeam, m.awayTeam])
+        .map((t) => (typeof t === 'string' ? t : t?.name))
+        .filter(Boolean)
+    ),
+  ].slice(0, 6);
   const row =
     'w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-xs text-slate-300 hover:bg-white/5 hover:text-white transition cursor-pointer';
 
@@ -29,6 +44,20 @@ function BrowseColumn({ matches, onBrowse }) {
           {s}
         </button>
       ))}
+
+      {liveLeagues.length > 0 && (
+        <>
+          <h2 className="px-2.5 pt-4 pb-1.5 text-[11px] text-accent font-semibold">
+            Live Leagues
+          </h2>
+          {liveLeagues.map((l) => (
+            <button key={l} type="button" onClick={onOpenLive} className={row}>
+              <span className="truncate">{l}</span>
+            </button>
+          ))}
+        </>
+      )}
+
       <h2 className="px-2.5 pt-4 pb-1.5 text-[11px] text-slate-400">Teams</h2>
       {teams.map((t) => (
         <button key={t.short} type="button" onClick={() => onBrowse(t.name)} className={row}>
@@ -36,12 +65,27 @@ function BrowseColumn({ matches, onBrowse }) {
           {t.name}
         </button>
       ))}
+
+      {liveTeams.length > 0 && (
+        <>
+          <h2 className="px-2.5 pt-4 pb-1.5 text-[11px] text-accent font-semibold">
+            Playing Today
+          </h2>
+          {liveTeams.map((name) => (
+            <button key={name} type="button" onClick={onOpenLive} className={row}>
+              <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
+              <span className="truncate">{name}</span>
+            </button>
+          ))}
+        </>
+      )}
     </aside>
   );
 }
 
 export default function Dashboard({
   matches,
+  providerMatches = [],
   matchState,
   balls,
   wsStatus,
@@ -57,7 +101,12 @@ export default function Dashboard({
   const matchId = matchState.match.id;
   return (
     <div className="flex gap-5">
-      <BrowseColumn matches={matches} onBrowse={onBrowse} />
+      <BrowseColumn
+        matches={matches}
+        providerMatches={providerMatches}
+        onBrowse={onBrowse}
+        onOpenLive={() => onNavigate('live')}
+      />
 
       <div className="flex-1 min-w-0 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_300px] gap-5 items-start">
         <div className="min-w-0 space-y-5">

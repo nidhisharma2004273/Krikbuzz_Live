@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: krikbuzz-live
+    runtime: node
+    plan: free
+    buildCommand: npm run install:all && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: HIGHLIGHTLY_BASE_URL
+        value: https://cricket.highlightly.net
+      - key: HIGHLIGHTLY_CACHE_MS
+        value: "60000"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: MONGODB_URI
+        sync: false
+      - key: HIGHLIGHTLY_API_KEY
+        sync: false

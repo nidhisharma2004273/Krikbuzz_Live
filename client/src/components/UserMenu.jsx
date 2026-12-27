@@ -1,8 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, LogOut, User } from 'lucide-react';
 
-export function Avatar({ name, className = 'w-8 h-8 text-xs' }) {
-  const words = name.trim().split(/\s+/);
+export function Avatar({ name, src, className = 'w-8 h-8 text-xs' }) {
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [src]);
+
+  if (src && !imgError) {
+    return (
+      <img
+        src={src}
+        alt={name}
+        onError={() => setImgError(true)}
+        className={`shrink-0 rounded-full object-cover border border-white/15 bg-raised ${className}`}
+      />
+    );
+  }
+
+  const words = (name || 'U').trim().split(/\s+/);
   const initials = [words[0], words.length > 1 ? words[words.length - 1] : '']
     .map((w) => Array.from(w)[0] || '')
     .join('')
@@ -54,7 +71,7 @@ export default function UserMenu({ user, onProfile, onLogout }) {
         aria-label={`Account menu for ${user.name}`}
         className="flex items-center gap-2.5 bg-panel hover:bg-raised border border-white/10 rounded-xl px-2 py-1.5 cursor-pointer"
       >
-        <Avatar name={user.name} />
+        <Avatar name={user.name} src={user.avatar_url} />
         <span className="hidden sm:block max-w-36 truncate text-xs font-semibold text-white">
           {user.name}
         </span>
@@ -63,9 +80,12 @@ export default function UserMenu({ user, onProfile, onLogout }) {
 
       {open && (
         <div className="absolute right-0 top-full mt-2 w-64 p-1.5 rounded-xl bg-raised border border-white/10 shadow-2xl">
-          <div className="px-3 py-2.5 mb-1 border-b border-white/10">
-            <div className="truncate text-xs font-semibold text-white">{user.name}</div>
-            <div className="truncate text-[11px] text-slate-400">{user.email}</div>
+          <div className="flex items-center gap-2.5 px-3 py-2.5 mb-1 border-b border-white/10">
+            <Avatar name={user.name} src={user.avatar_url} className="w-8 h-8 text-xs" />
+            <div className="min-w-0">
+              <div className="truncate text-xs font-semibold text-white">{user.name}</div>
+              <div className="truncate text-[11px] text-slate-400">{user.email}</div>
+            </div>
           </div>
           <button
             type="button"

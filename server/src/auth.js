@@ -75,6 +75,7 @@ function sanitizeUser(user) {
     phone_number: user.phone_number ?? null,
     gender: user.gender ?? null,
     date_of_birth: user.date_of_birth ?? null,
+    avatar_url: user.avatar_url ?? null,
     created_at: user.created_at,
   };
 }

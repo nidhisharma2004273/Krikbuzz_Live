@@ -1,5 +1,15 @@
 const GENDERS = ['MALE', 'FEMALE', 'OTHER', 'PREFER_NOT_TO_SAY'];
 const MIN_PASSWORD_LENGTH = 8;
+const MAX_AVATAR_LENGTH = 500000; // ~350KB base64 image or URL
+
+function isValidAvatar(value) {
+  if (value.length > MAX_AVATAR_LENGTH) return false;
+  if (/^https?:\/\/\S+$/i.test(value)) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=]+$/i.test(value)) {
+    return true;
+  }
+  return false;
+}
 
 function validateEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
@@ -31,6 +41,7 @@ function validateProfile(input) {
     phone_number: clean(input.phone_number),
     gender: clean(input.gender),
     date_of_birth: clean(input.date_of_birth),
+    avatar_url: clean(input.avatar_url),
   };
 
   if (!profile.name) return { error: 'Name is required' };
@@ -45,6 +56,9 @@ function validateProfile(input) {
   }
   if (profile.date_of_birth && !isPastDate(profile.date_of_birth)) {
     return { error: 'Enter a valid date of birth' };
+  }
+  if (profile.avatar_url && !isValidAvatar(profile.avatar_url)) {
+    return { error: 'Profile image must be a valid image URL or uploaded image under 350KB' };
   }
   return { profile };
 }

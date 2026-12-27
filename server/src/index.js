@@ -48,10 +48,28 @@ async function startServer({ port = PORT, mongoUri, startDemo = true } = {}) {
 }
 
 if (require.main === module) {
-  startServer().catch((err) => {
-    console.error('Failed to start server:', err);
-    process.exit(1);
-  });
+  startServer()
+    .then((instance) => {
+      let shuttingDown = false;
+      const shutdown = async (signal) => {
+        if (shuttingDown) return;
+        shuttingDown = true;
+        console.log(`Received ${signal}, shutting down gracefully...`);
+        try {
+          await instance.close();
+          process.exit(0);
+        } catch (err) {
+          console.error('Error during shutdown:', err);
+          process.exit(1);
+        }
+      };
+      process.once('SIGINT', () => shutdown('SIGINT'));
+      process.once('SIGTERM', () => shutdown('SIGTERM'));
+    })
+    .catch((err) => {
+      console.error('Failed to start server:', err);
+      process.exit(1);
+    });
 }
 
 module.exports = { startServer };

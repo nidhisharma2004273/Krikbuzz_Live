@@ -19,6 +19,11 @@ function getTeamScore(teamState) {
   return teamState.score ?? '—';
 }
 
+function getTeamInfo(teamState) {
+  if (!teamState || typeof teamState !== 'object') return '';
+  return teamState.info || '';
+}
+
 function getMatchStatus(match) {
   return (
     match?.state?.description ||
@@ -26,6 +31,15 @@ function getMatchStatus(match) {
     match?.state ||
     'Match information'
   );
+}
+
+function statusPriority(match) {
+  const desc = String(getMatchStatus(match)).toLowerCase();
+  if (desc === 'in play' || desc === 'live') return 0;
+  if (desc === 'stumps' || desc === 'lunch' || desc === 'tea' || desc === 'innings break') return 1;
+  if (desc === 'finished' || desc === 'completed') return 2;
+  if (desc === 'scheduled') return 3;
+  return 4;
 }
 
 function getInnings(match) {
@@ -61,9 +75,9 @@ export default function HighlightlyMatches() {
         offset: 0,
       });
 
-      setMatches(
-        Array.isArray(response.matches) ? response.matches : []
-      );
+      const list = Array.isArray(response.matches) ? [...response.matches] : [];
+      list.sort((a, b) => statusPriority(a) - statusPriority(b));
+      setMatches(list);
     } catch (err) {
       setError(err.message || 'Unable to load matches');
     } finally {
@@ -98,16 +112,11 @@ export default function HighlightlyMatches() {
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-base font-bold text-white">
-              Live International &amp; League Matches
-            </h2>
-            <span className="px-2 py-0.5 rounded-full bg-accent/15 border border-accent/30 text-[11px] font-semibold text-accent">
-              Highlightly Live API
-            </span>
-          </div>
+          <h2 className="text-base font-bold text-white">
+            Live International &amp; League Matches
+          </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Real-time fixtures and scorecards from Highlightly
+            Real-time fixtures and scorecards
           </p>
         </div>
 
@@ -150,19 +159,33 @@ export default function HighlightlyMatches() {
         {matches.map((match) => {
           const home = match.homeTeam;
           const away = match.awayTeam;
+          const status = getMatchStatus(match);
+          const isLive = String(status).toLowerCase() === 'in play' || String(status).toLowerCase() === 'live';
+          const homeInfo = getTeamInfo(match.state?.teams?.home);
+          const awayInfo = getTeamInfo(match.state?.teams?.away);
+          const report = match.state?.report;
 
           return (
             <article
               key={match.id}
-              className="rounded-2xl border border-white/[0.06] bg-panel p-4 shadow-lg"
+              className={`rounded-2xl border bg-panel p-4 shadow-lg ${
+                isLive ? 'border-accent/40' : 'border-white/[0.06]'
+              }`}
             >
               <div className="mb-4 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-300 truncate">
                   {match.league?.name || 'Cricket'}
                 </span>
 
-                <span className="rounded-full bg-raised border border-white/10 px-2.5 py-0.5 text-[11px] text-slate-200 shrink-0">
-                  {getMatchStatus(match)}
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold shrink-0 ${
+                    isLive
+                      ? 'bg-rose-500/20 border border-rose-500/40 text-rose-300'
+                      : 'bg-raised border border-white/10 text-slate-200'
+                  }`}
+                >
+                  {isLive && <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" />}
+                  {status}
                 </span>
               </div>
 
@@ -181,9 +204,16 @@ export default function HighlightlyMatches() {
                     </span>
                   </div>
 
-                  <strong className="text-sm text-accent tabular-nums shrink-0">
-                    {getTeamScore(match.state?.teams?.home)}
-                  </strong>
+                  <div className="text-right shrink-0">
+                    <strong className="text-sm text-accent tabular-nums">
+                      {getTeamScore(match.state?.teams?.home)}
+                    </strong>
+                    {homeInfo && (
+                      <span className="ml-1.5 text-[11px] text-slate-400 tabular-nums">
+                        ({homeInfo})
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-3">
@@ -200,13 +230,26 @@ export default function HighlightlyMatches() {
                     </span>
                   </div>
 
-                  <strong className="text-sm text-accent tabular-nums shrink-0">
-                    {getTeamScore(match.state?.teams?.away)}
-                  </strong>
+                  <div className="text-right shrink-0">
+                    <strong className="text-sm text-accent tabular-nums">
+                      {getTeamScore(match.state?.teams?.away)}
+                    </strong>
+                    {awayInfo && (
+                      <span className="ml-1.5 text-[11px] text-slate-400 tabular-nums">
+                        ({awayInfo})
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
 
-              <p className="mt-3 text-[11px] text-slate-400 truncate">
+              {report && (
+                <p className="mt-3 text-xs font-medium text-emerald-300/90 truncate">
+                  {report}
+                </p>
+              )}
+
+              <p className="mt-1.5 text-[11px] text-slate-400 truncate">
                 {match.venue?.name || 'Venue not available'}
                 {match.format ? ` • ${match.format}` : ''}
               </p>

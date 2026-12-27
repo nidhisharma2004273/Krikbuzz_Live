@@ -1,5 +1,5 @@
 import React from 'react';
-import { Lock, X } from 'lucide-react';
+import { Lock, Radio, X } from 'lucide-react';
 import { NAV_GROUPS, isProtected } from '../routes';
 
 export function Brand({ onClick }) {
@@ -62,7 +62,82 @@ function NavList({ page, liveCount, signedIn, onNavigate }) {
   );
 }
 
-export default function Sidebar({ mobileOpen, onCloseMobile, ...nav }) {
+function teamLabel(team) {
+  if (!team) return 'Team';
+  if (typeof team === 'string') return team;
+  return team.shortName || team.name || 'Team';
+}
+
+function teamScore(teamState) {
+  if (teamState === null || teamState === undefined) return '';
+  if (typeof teamState === 'string' || typeof teamState === 'number') return String(teamState);
+  return teamState.score ?? '';
+}
+
+function LiveSidebarFeed({ providerMatches = [], onOpenLive }) {
+  if (!Array.isArray(providerMatches) || providerMatches.length === 0) {
+    return null;
+  }
+
+  // Prioritize "In play" matches, then other scored matches
+  const sorted = [...providerMatches].sort((a, b) => {
+    const aLive = String(a.state?.description || '').toLowerCase() === 'in play' ? 1 : 0;
+    const bLive = String(b.state?.description || '').toLowerCase() === 'in play' ? 1 : 0;
+    if (aLive !== bLive) return bLive - aLive;
+    const aHasScore = Boolean(teamScore(a.state?.teams?.home) || teamScore(a.state?.teams?.away));
+    const bHasScore = Boolean(teamScore(b.state?.teams?.home) || teamScore(b.state?.teams?.away));
+    return Number(bHasScore) - Number(aHasScore);
+  });
+
+  return (
+    <div className="px-3 pb-4 border-t border-white/[0.06] pt-3 space-y-2">
+      <div className="flex items-center justify-between px-1">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-300">
+          <Radio className="w-3 h-3 text-accent" />
+          Live Scores
+        </span>
+        <button
+          type="button"
+          onClick={onOpenLive}
+          className="text-[10px] font-semibold text-accent hover:text-accent-hi cursor-pointer"
+        >
+          View all
+        </button>
+      </div>
+
+      <div className="space-y-1.5">
+        {sorted.slice(0, 3).map((m) => {
+          const homeScore = teamScore(m.state?.teams?.home);
+          const awayScore = teamScore(m.state?.teams?.away);
+          const status = m.state?.description || m.status || 'Live';
+          return (
+            <button
+              key={m.id}
+              type="button"
+              onClick={onOpenLive}
+              className="w-full text-left rounded-xl bg-raised/70 hover:bg-raised border border-white/[0.06] px-2.5 py-2 transition space-y-1 cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-1 text-[10px] text-slate-400">
+                <span className="truncate">{m.league?.name || m.league || 'Cricket'}</span>
+                <span className="text-accent shrink-0">{status}</span>
+              </div>
+              <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-white">
+                <span className="truncate">{teamLabel(m.homeTeam)}</span>
+                <span className="text-slate-300 tabular-nums shrink-0">{homeScore || '—'}</span>
+              </div>
+              <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-white">
+                <span className="truncate">{teamLabel(m.awayTeam)}</span>
+                <span className="text-slate-300 tabular-nums shrink-0">{awayScore || '—'}</span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export default function Sidebar({ mobileOpen, onCloseMobile, providerMatches = [], ...nav }) {
   const go = (id) => {
     onCloseMobile();
     nav.onNavigate(id);
@@ -74,6 +149,7 @@ export default function Sidebar({ mobileOpen, onCloseMobile, ...nav }) {
           <Brand onClick={() => go('home')} />
         </div>
         <NavList {...nav} onNavigate={go} />
+        <LiveSidebarFeed providerMatches={providerMatches} onOpenLive={() => go('live')} />
       </aside>
 
       {mobileOpen && (
@@ -91,6 +167,7 @@ export default function Sidebar({ mobileOpen, onCloseMobile, ...nav }) {
               </button>
             </div>
             <NavList {...nav} onNavigate={go} />
+            <LiveSidebarFeed providerMatches={providerMatches} onOpenLive={() => go('live')} />
           </div>
           <div className="flex-1" onClick={onCloseMobile} />
         </div>

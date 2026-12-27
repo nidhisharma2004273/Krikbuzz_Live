@@ -12,10 +12,11 @@ function buildSchemas() {
       email: { type: String, required: true, unique: true, lowercase: true, trim: true },
       name: { type: String, required: true },
       password_hash: { type: String, required: true },
-      role: { type: String, required: true, default: 'fan' },
+      role: { type: String, required: true, enum: ['fan', 'admin'], default: 'fan' },
       phone_number: { type: String, default: null },
       gender: { type: String, default: null },
       date_of_birth: { type: String, default: null },
+      avatar_url: { type: String, default: null },
       created_at: { type: String, required: true },
     },
     { versionKey: false }
@@ -35,8 +36,8 @@ function buildSchemas() {
       series: { type: String, required: true },
       format: { type: String, required: true },
       venue: { type: String, required: true },
-      status: { type: String, required: true },
-      overs_limit: { type: Number, required: true, default: 20 },
+      status: { type: String, required: true, enum: ['upcoming', 'live', 'completed'] },
+      overs_limit: { type: Number, required: true, min: 1, default: 20 },
       team_a_name: { type: String, required: true },
       team_a_short: { type: String, required: true },
       team_a_color: { type: String, required: true },
@@ -45,7 +46,7 @@ function buildSchemas() {
       team_b_color: { type: String, required: true },
       team_a_players: { type: String, required: true },
       team_b_players: { type: String, required: true },
-      current_innings: { type: Number, required: true, default: 1 },
+      current_innings: { type: Number, required: true, enum: [1, 2], default: 1 },
       target: { type: Number, default: null },
       toss_info: { type: String, default: null },
       created_at: { type: String, required: true },
@@ -56,9 +57,9 @@ function buildSchemas() {
   const ballSchema = new mongoose.Schema(
     {
       match_id: { type: String, required: true },
-      seq: { type: Number, required: true },
-      innings: { type: Number, required: true },
-      over_num: { type: Number, required: true },
+      seq: { type: Number, required: true, min: 1 },
+      innings: { type: Number, required: true, enum: [1, 2] },
+      over_num: { type: Number, required: true, min: 1 },
       ball_in_over: { type: Number, required: true },
       display_over: { type: String, required: true },
       batsman: { type: String, required: true },
@@ -78,17 +79,18 @@ function buildSchemas() {
     { versionKey: false }
   );
   ballSchema.index({ match_id: 1, seq: 1 }, { unique: true });
+  ballSchema.index({ match_id: 1, innings: 1, over_num: 1 });
 
   const predictionSchema = new mongoose.Schema(
     {
       id: { type: String, required: true, unique: true, index: true },
       match_id: { type: String, required: true },
       user_id: { type: String, required: true },
-      innings: { type: Number, required: true },
-      over_num: { type: Number, required: true },
-      bucket: { type: String, required: true },
+      innings: { type: Number, required: true, enum: [1, 2] },
+      over_num: { type: Number, required: true, min: 1 },
+      bucket: { type: String, required: true, enum: ['0-5', '6-10', '11+'] },
       points: { type: Number, default: null },
-      status: { type: String, required: true, default: 'pending' },
+      status: { type: String, required: true, enum: ['pending', 'scored'], default: 'pending' },
       created_at: { type: String, required: true },
     },
     { versionKey: false }
@@ -104,7 +106,7 @@ function buildSchemas() {
       match_id: { type: String, required: true },
       user_id: { type: String, required: true },
       user_name: { type: String, required: true },
-      user_role: { type: String, required: true },
+      user_role: { type: String, required: true, enum: ['fan', 'admin'] },
       text: { type: String, required: true },
       created_at: { type: String, required: true },
     },
@@ -116,7 +118,7 @@ function buildSchemas() {
     {
       id: { type: String, required: true, unique: true, index: true },
       match_id: { type: String, required: true },
-      innings: { type: Number, required: true },
+      innings: { type: Number, required: true, enum: [1, 2] },
       summary: { type: String, required: true },
       highlights: { type: String, required: true },
       created_at: { type: String, required: true },
@@ -308,12 +310,22 @@ async function seedInitialData(models) {
 
 async function createDatabase(mongoUri) {
   const uri = mongoUri || process.env.MONGODB_URI || DEFAULT_MONGO_URI;
+  if (!mongoUri && !process.env.MONGODB_URI && process.env.NODE_ENV === 'production') {
+    throw new Error('MONGODB_URI environment variable is required in production');
+  }
   if (uri.startsWith('mongodb+srv://')) {
     // Fallback to public DNS resolvers for SRV lookups on networks/Windows where local DNS refuses SRV queries.
     dns.setServers(['8.8.8.8', '1.1.1.1']);
   }
   const conn = mongoose.createConnection(uri, {
     serverSelectionTimeoutMS: 10000,
+  });
+
+  conn.on('error', (err) => {
+    console.error('MongoDB connection error:', err.message);
+  });
+  conn.on('disconnected', () => {
+    console.warn('MongoDB connection disconnected');
   });
 
   await conn.asPromise();
