@@ -171,27 +171,51 @@ router.get('/matches', async (req, res) => {
 
     setCached(cacheKey, payload);
 
+    // Persist latest snapshot in MongoDB so live data survives restarts and rate-limit windows
+    const ProviderCache = req.app?.locals?.db?.models?.ProviderCache;
+    if (ProviderCache) {
+      ProviderCache.updateOne(
+        { key: cacheKey },
+        { $set: { payload, updated_at: new Date().toISOString() } },
+        { upsert: true }
+      ).catch(() => {});
+    }
+
     return res.json(payload);
   } catch (error) {
     console.error('Highlightly matches error:', error.message);
 
-    // Serve last good cached response if provider rate-limits (429) or temporarily fails
-    const stale = getCached(
-      `matches:${JSON.stringify({
-        date: req.query.date,
-        leagueName: req.query.leagueName,
-        leagueId: req.query.leagueId,
-        homeTeamName: req.query.homeTeamName,
-        awayTeamName: req.query.awayTeamName,
-        countryCode: req.query.countryCode,
-        timezone: req.query.timezone,
-        limit: Math.min(Math.max(Number(req.query.limit) || 50, 1), 100),
-        offset: Math.max(Number(req.query.offset) || 0, 0),
-      })}`,
-      { allowStale: true }
-    );
+    const cacheKey = `matches:${JSON.stringify({
+      date: req.query.date,
+      leagueName: req.query.leagueName,
+      leagueId: req.query.leagueId,
+      homeTeamName: req.query.homeTeamName,
+      awayTeamName: req.query.awayTeamName,
+      countryCode: req.query.countryCode,
+      timezone: req.query.timezone,
+      limit: Math.min(Math.max(Number(req.query.limit) || 50, 1), 100),
+      offset: Math.max(Number(req.query.offset) || 0, 0),
+    })}`;
+
+    // Serve last good in-memory or MongoDB cached response if provider rate-limits (429) or fails
+    const stale = getCached(cacheKey, { allowStale: true });
     if (stale) {
       return res.json({ ...stale, cached: true, stale: true });
+    }
+
+    const ProviderCache = req.app?.locals?.db?.models?.ProviderCache;
+    if (ProviderCache) {
+      try {
+        const saved =
+          (await ProviderCache.findOne({ key: cacheKey }).lean()) ||
+          (await ProviderCache.findOne({ key: /^matches:/ }).sort({ updated_at: -1 }).lean());
+        if (saved?.payload) {
+          setCached(cacheKey, saved.payload);
+          return res.json({ ...saved.payload, cached: true, stale: true });
+        }
+      } catch {
+        // ignore fallback read error
+      }
     }
 
     return res.status(

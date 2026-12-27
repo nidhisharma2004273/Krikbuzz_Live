@@ -23,6 +23,7 @@ function asyncHandler(fn) {
 function createApp(db, wsHub, simulator) {
   const { User, Match, Ball, Prediction, ChatMessage, InningsSummary } = db.models;
   const app = express();
+  app.locals.db = db;
   app.use(cors());
   app.use(express.json({ limit: '1mb' }));
   app.use('/api/provider', highlightlyRoutes);

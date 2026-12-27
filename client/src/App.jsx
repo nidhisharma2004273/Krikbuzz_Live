@@ -300,7 +300,10 @@ export default function App() {
     );
   }
 
-  const liveCount = matches.filter((m) => m.status === 'live').length;
+  const providerLiveCount = providerMatches.filter(
+    (m) => String(m.state?.description || '').toLowerCase() === 'in play'
+  ).length;
+  const liveCount = matches.filter((m) => m.status === 'live').length + providerLiveCount;
   const searchResults = searchQuery.trim() ? filterMatches(matches, searchQuery) : [];
   const listedMatches = filterMatches(matches, liveFilter);
 
@@ -328,7 +331,7 @@ export default function App() {
 
       <div className="flex-1 min-w-0 flex flex-col pb-16 lg:pb-0">
         {/* Match ticker */}
-        {matches.length > 0 && (
+        {(matches.length > 0 || providerMatches.length > 0) && (
           <div
             aria-label="Match ticker"
             className="flex items-center gap-2 px-4 sm:px-6 py-2 bg-panel border-b border-white/[0.06] overflow-x-auto"
@@ -359,6 +362,34 @@ export default function App() {
                 )}
               </button>
             ))}
+
+            {providerMatches
+              .filter((pm) => pm.state?.teams?.home?.score || pm.state?.teams?.away?.score)
+              .slice(0, 6)
+              .map((pm) => {
+                const isLive = String(pm.state?.description || '').toLowerCase() === 'in play';
+                const homeShort = pm.homeTeam?.abbreviation || pm.homeTeam?.name || 'HOME';
+                const awayShort = pm.awayTeam?.abbreviation || pm.awayTeam?.name || 'AWAY';
+                const homeScore = pm.state?.teams?.home?.score;
+                const awayScore = pm.state?.teams?.away?.score;
+                return (
+                  <button
+                    key={`pm-${pm.id}`}
+                    type="button"
+                    onClick={() => goTo('live')}
+                    className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs whitespace-nowrap border border-transparent text-slate-300 hover:bg-white/5 transition cursor-pointer"
+                  >
+                    {isLive && <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />}
+                    <span className="font-semibold">
+                      {homeShort} v {awayShort}
+                    </span>
+                    <span className="text-accent font-semibold tabular-nums">
+                      {[homeScore, awayScore].filter(Boolean).join(' / ')}
+                    </span>
+                    <span className="text-slate-400">{pm.state?.description}</span>
+                  </button>
+                );
+              })}
           </div>
         )}
 

@@ -127,6 +127,15 @@ function buildSchemas() {
   );
   inningsSummarySchema.index({ match_id: 1, innings: 1 }, { unique: true });
 
+  const providerCacheSchema = new mongoose.Schema(
+    {
+      key: { type: String, required: true, unique: true, index: true },
+      payload: { type: mongoose.Schema.Types.Mixed, required: true },
+      updated_at: { type: String, required: true },
+    },
+    { versionKey: false }
+  );
+
   return {
     userSchema,
     matchSchema,
@@ -134,6 +143,7 @@ function buildSchemas() {
     predictionSchema,
     chatMessageSchema,
     inningsSummarySchema,
+    providerCacheSchema,
   };
 }
 
@@ -338,6 +348,7 @@ async function createDatabase(mongoUri) {
     Prediction: conn.model('Prediction', schemas.predictionSchema),
     ChatMessage: conn.model('ChatMessage', schemas.chatMessageSchema),
     InningsSummary: conn.model('InningsSummary', schemas.inningsSummarySchema),
+    ProviderCache: conn.model('ProviderCache', schemas.providerCacheSchema),
   };
 
   await Promise.all(Object.values(models).map((m) => m.init()));
